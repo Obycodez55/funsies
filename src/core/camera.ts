@@ -57,7 +57,6 @@ export const updateCamera = (
     faceCount: 0,
   };
 
-  // Head offset in screen-space scene units
   const xRaw = clamp(
     (motion.invertX ? -activeHead.x : activeHead.x) * motion.sensitivityX,
     -HEAD_X_RANGE,
@@ -68,10 +67,8 @@ export const updateCamera = (
     -HEAD_Y_RANGE,
     HEAD_Y_RANGE,
   );
-  const x = applyDeadzone(xRaw, HEAD_DEADZONE_X);
-  const y = applyDeadzone(yRaw, HEAD_DEADZONE_Y);
-
-  // Head Z: distance from physical screen (used for frustum depth, not world position)
+  const x = applyDeadzone(xRaw, HEAD_DEADZONE_X) * 0.3;
+  const y = applyDeadzone(yRaw, HEAD_DEADZONE_Y) * 0.3;
   const zDelta = activeHead.z - DEFAULT_HEAD_Z_CM;
   const tunedDeltaRaw = (motion.invertZ ? -zDelta : zDelta) * motion.sensitivityZ;
   const tunedDelta = applyDeadzone(tunedDeltaRaw, HEAD_DEADZONE_Z);

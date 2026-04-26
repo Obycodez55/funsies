@@ -18,18 +18,18 @@ export const MAX_HEAD_Z_CM = 140;
 export const DEFAULT_HEAD_Z_CM = 60;
 export const HEAD_X_RANGE = 8;
 export const HEAD_Y_RANGE = 5;
-export const HEAD_DEADZONE_X = 1.1;
-export const HEAD_DEADZONE_Y = 0.9;
-export const HEAD_DEADZONE_Z = 0.8;
+export const HEAD_DEADZONE_X = 0.05;
+export const HEAD_DEADZONE_Y = 0.05;
+export const HEAD_DEADZONE_Z = 0.2;
 
 export const MOTION_TUNING = {
   // Mirror-style behavior is often intuitive for users; keep configurable per experience.
   invertX: true,
   invertY: false,
   invertZ: true,
-  sensitivityX: 0.08,
-  sensitivityY: 0.08,
-  sensitivityZ: 0.05,
+  sensitivityX: 1.0,
+  sensitivityY: 1.0,
+  sensitivityZ: 0.5,
 } as const;
 
 export const SCREEN_DIMENSIONS_CM: ScreenDimensionsCm = {
