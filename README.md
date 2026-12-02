@@ -1,4 +1,29 @@
-# Funsies Foundation (TypeScript)
+# Funsies
+
+Head-tracked 3D in the browser. Your webcam follows where your head is, and the scene on screen shifts as you move, as if the monitor were a window you are looking through. Move left, right, up or down and nearby objects shift more than distant ones, so the scene seems to have real depth behind the glass.
+
+## How it works
+
+- **Tracking:** MediaPipe Face Landmarker finds your face in each webcam frame, and the app estimates where your head is in front of the screen.
+- **Projection:** Three.js moves the camera to match your head and skews the projection (an off-axis frustum) every frame, so the edges of the screen stay fixed like a window frame.
+- **One viewer:** the illusion only works for one point of view. With no face, or two faces, in frame, the scene stops following and the overlay says `no-face` or `multi-face`.
+
+Tracking runs in the browser and the webcam video is not sent anywhere. The only outside requests are for the MediaPipe WASM files (jsDelivr) and the face model (Google Cloud Storage).
+
+## Try it
+
+There is no hosted version yet, so run it locally. You need a webcam, Node.js 20.19+ or 22.12+, and pnpm.
+
+```bash
+git clone https://github.com/Obycodez55/funsies.git
+cd funsies
+pnpm install
+pnpm dev
+```
+
+Open the address Vite prints (http://localhost:5173 by default), allow camera access, and move your head. The space scene loads first. Press `T` for the plain test world and `S` to go back, or open `?world=test-world` directly.
+
+## Developer notes
 
 Foundational implementation for Funsies using vanilla Vite, TypeScript, Three.js, and MediaPipe Face Landmarker.
 
