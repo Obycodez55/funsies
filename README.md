@@ -12,7 +12,7 @@ Tracking runs in the browser and the webcam video is not sent anywhere. The only
 
 ## Try it
 
-Open **https://funsies-two.vercel.app** on a computer with a webcam and allow camera access. The first visit downloads the tracking models, so it can take a minute on a slow connection.
+Open **https://funsies.obycodez.com** on a computer with a webcam and allow camera access. The first visit downloads the tracking models, so it can take a minute on a slow connection.
 
 To run it locally you need Node.js 20.19+ or 22.12+, and pnpm.
 
