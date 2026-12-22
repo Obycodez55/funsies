@@ -18,7 +18,7 @@ const SETTLE = 4.5;
 /** How far past the outermost planets you can go. */
 const MARGIN = 4;
 
-const MIN_ZOOM = 0.5;
+const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 2.4;
 /** Let go this close to normal size, as a share, and it returns to exactly that. */
 const ZOOM_MAGNET = 0.12;

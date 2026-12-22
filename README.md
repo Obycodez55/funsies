@@ -42,6 +42,8 @@ pnpm preview
 - `src/core/camera.ts` — puts the camera at your eyes and skews its view to the screen edges (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
 - `src/worlds/space.ts` — the space world, a shallow box behind the screen
+- `src/worlds/space-look.ts` — how space is painted: planet air and clouds, the Sun, rock, the Milky Way
+- `src/worlds/space-sights.ts` — stars, Io and Europa, the comet, black hole, galaxy and shooting stars
 - `src/core/space-sound.ts` — generated sound for space, driven by head movement
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay

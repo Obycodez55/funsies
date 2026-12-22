@@ -1,9 +1,7 @@
 import {
-  BackSide,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
-  Color,
   DirectionalLight,
   DoubleSide,
   Group,
@@ -11,16 +9,17 @@ import {
   InstancedMesh,
   Material,
   Mesh,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   Object3D,
   Points,
+  PointLight,
   PointsMaterial,
   RingGeometry,
   SphereGeometry,
   SRGBColorSpace,
   Texture,
   TextureLoader,
+  Vector2,
   Vector3,
 } from "three";
 import type { PerspectiveCamera, WebGLRenderer } from "three";
@@ -32,6 +31,13 @@ import { spaceBloomProfile } from "../shared/postfx";
 import type { AppContext, SceneModule } from "../shared/types";
 import { createGrab, type Grabbable, type GrabEvents } from "./grab";
 import { createGrabSwitch } from "./grab-switch";
+import {
+  createAtmosphere, createNebula, createSun, dressPlanet, dressRock, driftPoints, GALAXY_POLE, SUN_DIRECTION,
+  type PlanetLook,
+} from "./space-look";
+import {
+  createBlackHole, createComet, createGalaxy, createMeteors, createStars, paintMoon, type Sight,
+} from "./space-sights";
 import { createTravel } from "./travel";
 
 /**
@@ -51,6 +57,9 @@ const halfViewAt = (z: number): { w: number; h: number } => {
   return { w: (DESIGN_WIDTH_CM / 2) * k, h: (DESIGN_HEIGHT_CM / 2) * k };
 };
 
+/** Cm a second. */
+const RUBBLE_DRIFT = 0.22;
+
 /** Seeded, so the arrangement is the same on every visit. */
 const createRandom = (seed: number) => (): number => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -69,6 +78,8 @@ const createScene = (renderer: WebGLRenderer) => {
   const textures: Texture[] = [];
   const spinning: Array<{ object: Object3D; axis: Vector3; speed: number }> = [];
 
+  const clock = { value: 0 };
+
   const loader = new TextureLoader();
   const load = (file: string): Texture => {
     const texture = loader.load(`/textures/${file}`);
@@ -85,8 +96,8 @@ const createScene = (renderer: WebGLRenderer) => {
 
   // ─── Light: one hard sun from the upper left, almost nothing in the shade ───
   const sun = new DirectionalLight(0xfff1dc, 2.3);
-  sun.position.set(-50, 40, 30);
   sun.target.position.set(0, 0, -45);
+  sun.position.copy(sun.target.position).addScaledVector(SUN_DIRECTION, 98.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -66;
@@ -94,13 +105,27 @@ const createScene = (renderer: WebGLRenderer) => {
   sun.shadow.camera.far = 230;
   sun.shadow.normalBias = 0.08;
   group.add(sun, sun.target, new HemisphereLight(0x6f8fd0, 0x2a1c30, 0.3));
+  // Warm light from the Sun itself, for when you bring it close.
+  const sunGlow = new PointLight(0xff9a4a, 0, 0, 1);
+  group.add(sunGlow);
 
   // ─── Planets ────────────────────────────────────────────────────────────────
   const sphere = new SphereGeometry(1, 96, 64);
-  const addPlanet = (file: string, radius: number, at: [number, number, number], tilt = 0.2) => {
+  const addPlanet = (file: string, radius: number, at: [number, number, number], look: PlanetLook, tilt = 0.2, relief = 0) => {
+    const map = load(file);
     const planet = new Mesh(
-      ...own(sphere, new MeshStandardMaterial({ map: load(file), roughness: 1, metalness: 0 })),
+      ...own(sphere, new MeshStandardMaterial({ map, roughness: 1, metalness: 0 })),
     );
+    if (relief > 0) {
+      planet.material.bumpMap = map;
+      planet.material.bumpScale = relief;
+    }
+    dressPlanet(planet.material, look, clock);
+    if (look.hazeAmount > 0.15) {
+      const air = createAtmosphere(sphere, look.haze, look.hazeAmount * 0.9, look.clouds ? 0.07 : 0.05);
+      materials.push(air.material as Material);
+      planet.add(air);
+    }
     planet.scale.setScalar(radius);
     planet.position.set(...at);
     planet.rotation.set(0.1, 0, tilt);
@@ -113,21 +138,64 @@ const createScene = (renderer: WebGLRenderer) => {
   // Saturn and its rings turn as one when you grab them.
   const saturnSystem = new Group();
   saturnSystem.position.set(-1.2, 0.6, -26);
-  const saturn = addPlanet("2k_saturn.jpg", 4.2, [0, 0, 0]);
+  const saturn = addPlanet("2k_saturn.jpg", 4.2, [0, 0, 0], { haze: 0xe8c48a, hazeAmount: 0.22, grain: 0.14, banded: true, flow: 0.002 });
   // Only Saturn takes shadows, for its rings. On the others, a rock's shadow
   // looks like a hole as they slide past.
   saturn.receiveShadow = true;
   saturnSystem.add(saturn);
   group.add(saturnSystem);
-  const mars = addPlanet("2k_mars.jpg", 1.7, [2.15, 1.2, -62]);
-  const neptune = addPlanet("2k_neptune.jpg", 1.5, [-5, 1.1, -48]);
-  neptune.material.color.setScalar(2.2); // its texture is very dark
-  const earth = addPlanet("2k_earth_daymap.jpg", 2.8, [17, 8, -58], 0.4);
-  const jupiter = addPlanet("2k_jupiter.jpg", 8, [-29, 12.5, -105]);
-  const moon = addPlanet("2k_moon.jpg", 0.9, [5.6, -2.6, -3]);
+  const mars = addPlanet("2k_mars.jpg", 1.7, [2.15, 1.2, -62], { haze: 0xe0a184, hazeAmount: 0.3, grain: 0.5 }, 0.2, 5);
+  mars.material.color.setRGB(0.84, 0.93, 1.1);
+  const neptune = addPlanet("2k_neptune.jpg", 1.5, [-5, 1.1, -48], { haze: 0x5b8cff, hazeAmount: 0.4, grain: 0.14, banded: true, flow: 0.004 });
+  neptune.material.color.setRGB(3, 2.3, 1.6); // its texture is very dark
+  const earth = addPlanet("2k_earth_daymap.jpg", 2.8, [17, 8, -58], {
+    haze: 0x4f9dff, hazeAmount: 0.75, grain: 0.35,
+    clouds: load("2k_earth_clouds.jpg"), lights: load("2k_earth_nightmap.jpg"),
+  }, 0.4);
+  const jupiter = addPlanet("2k_jupiter.jpg", 8, [-29, 12.5, -105], { haze: 0xd8b590, hazeAmount: 0.2, grain: 0.25, banded: true, flow: 0.0035 });
+  const moon = addPlanet("2k_moon.jpg", 0.9, [5.6, -2.6, -3], { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.2, 7);
   // Just out of sight until you move: right for Venus, down for Uranus.
-  const venus = addPlanet("2k_venus_atmosphere.jpg", 2.6, [-39, -7, -80]);
-  const uranus = addPlanet("2k_uranus.jpg", 2.6, [7, 23, -75]);
+  const venus = addPlanet("2k_venus_atmosphere.jpg", 2.6, [-39, -7, -80], { haze: 0xffd98f, hazeAmount: 0.55, grain: 0.16, banded: true, flow: 0.004 });
+  const uranus = addPlanet("2k_uranus.jpg", 2.6, [7, 23, -75], { haze: 0xa8f0ee, hazeAmount: 0.45, grain: 0.08, banded: true });
+
+  // The Sun sits where its light comes from: far off to the upper left.
+  const star = createSun(sphere, load("2k_sun.jpg"), clock);
+  materials.push(star.surface.material as Material, star.corona.material as Material);
+  star.surface.scale.setScalar(13);
+  star.surface.position.set(-82, 46, -120);
+  spinning.push({ object: star.surface, axis: new Vector3(0, 1, 0), speed: 0.02 });
+  group.add(star.surface);
+
+  // ─── Further out: nothing here shows until you go looking ────────────────────
+  // Where each sits on the map of space (see "Moving space"), at depth `z`.
+  const onMap = (x: number, y: number, z: number): [number, number, number] => {
+    const k = (DEFAULT_HEAD_Z_CM - z) / (DEFAULT_HEAD_Z_CM - saturnSystem.position.z);
+    return [x * k, y * k, z];
+  };
+  const mercury = addPlanet("2k_mercury.jpg", 2, onMap(-23, 26, -70), { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.1, 7);
+  const addMoon = (kind: "ice" | "sulphur", at: [number, number, number]): Mesh => {
+    const moon = new Mesh(...own(sphere, new MeshStandardMaterial({ roughness: kind === "ice" ? 0.62 : 1 })));
+    paintMoon(moon.material, kind, clock);
+    moon.scale.setScalar(2.2);
+    moon.position.set(...at);
+    spinning.push({ object: moon, axis: new Vector3(0, 1, 0), speed: 0.03 });
+    group.add(moon);
+    return moon;
+  };
+  const io = addMoon("sulphur", onMap(-41, 4, -72));
+  const europa = addMoon("ice", onMap(-44, -15, -76));
+  const addSight = ({ object, geometries: g, materials: m }: Sight, scale: number, at: [number, number, number]): Object3D => {
+    geometries.push(...g);
+    materials.push(...m);
+    object.scale.setScalar(scale);
+    object.position.set(...at);
+    group.add(object);
+    return object;
+  };
+  const blackHole = addSight(createBlackHole(sphere, clock), 9, onMap(54, 6, -80));
+  blackHole.rotation.set(0.2, 0, -0.32);
+  const galaxy = addSight(createGalaxy(createRandom(11), clock), 9, onMap(30, -31, -100));
+  galaxy.rotation.set(-0.95, 0.3, 0.2);
 
   const inner = 5.4;
   const outer = 10.5;
@@ -156,14 +224,8 @@ const createScene = (renderer: WebGLRenderer) => {
   saturnSystem.add(ring);
 
   // ─── Asteroids ──────────────────────────────────────────────────────────────
-  const rockMap = load("2k_moon.jpg");
-  const rockMaterial = new MeshStandardMaterial({
-    map: rockMap,
-    bumpMap: rockMap,
-    bumpScale: 3,
-    color: 0xa8a09a,
-    roughness: 1,
-  });
+  const rockMaterial = new MeshStandardMaterial({ roughness: 1 });
+  dressRock(rockMaterial, clock);
   const makeRock = (detail: number): BufferGeometry => {
     const geometry = new SphereGeometry(1, detail, Math.round(detail * 0.7));
     const position = geometry.getAttribute("position");
@@ -209,6 +271,11 @@ const createScene = (renderer: WebGLRenderer) => {
     return rock;
   };
 
+  const nucleus = new Mesh(...own(bigRocks[1]!, rockMaterial));
+  nucleus.scale.set(0.6, 0.42, 0.44);
+  spinning.push({ object: nucleus, axis: new Vector3(0.3, 1, 0.2).normalize(), speed: 0.09 });
+  const comet = addSight(createComet(nucleus, sphere, clock), 1, onMap(34, 24, -70));
+
   // The walls: big rocks from the screen's edge back into the distance.
   for (const side of [-1, 1]) {
     for (let i = 0; i < 12; i++) {
@@ -247,9 +314,6 @@ const createScene = (renderer: WebGLRenderer) => {
   rubble.frustumCulled = false;
   group.add(rubble);
 
-  const starField = new Group();
-  group.add(starField);
-
   // ─── Stars, dust and the far sky ────────────────────────────────────────────
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 64;
@@ -264,7 +328,7 @@ const createScene = (renderer: WebGLRenderer) => {
   textures.push(dot);
 
   const addPoints = (
-    count: number, near: number, far: number, size: number, color: number, opacity: number, parent: Group,
+    count: number, near: number, far: number, size: number, color: number, opacity: number,
   ): void => {
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -277,28 +341,49 @@ const createScene = (renderer: WebGLRenderer) => {
     const material = new PointsMaterial({
       map: dot, size, color, opacity, transparent: true, depthWrite: false,
     });
-    parent.add(new Points(...own(geometry, material)));
+    driftPoints(material, clock, 1.6);
+    group.add(new Points(...own(geometry, material)));
   };
-  addPoints(1500, -80, -160, 0.62, 0xdfe9ff, 0.95, starField);
-  addPoints(140, -80, -160, 1.4, 0xffe2b8, 0.95, starField);
-  addPoints(300, 6, -70, 0.1, 0xc9b8a4, 0.5, group);
-
-  const sky = new Mesh(
-    ...own(
-      new SphereGeometry(230, 48, 32),
-      new MeshBasicMaterial({
-        map: load("2k_stars_milky_way.jpg"),
-        color: new Color(0x8ea2d8).multiplyScalar(3),
-        side: BackSide,
-        depthWrite: false,
-      }),
-    ),
+  const starShift = new Vector2();
+  const nearStars = createStars(
+    1300,
+    random,
+    () => {
+      const z = range(-160, -110);
+      const view = halfViewAt(z);
+      return { position: new Vector3(view.w * range(-1.9, 1.9), view.h * range(-1.9, 1.9), z), strength: 1 };
+    },
+    { shift: starShift, width: (DESIGN_WIDTH_CM / 2) * 1.9, height: (DESIGN_HEIGHT_CM / 2) * 1.9, eyeZ: DEFAULT_HEAD_Z_CM },
   );
+  geometries.push(nearStars.geometry);
+  materials.push(nearStars.material);
+  group.add(nearStars.points);
+  addPoints(300, 6, -70, 0.09, 0xc9b8a4, 0.35);
+
+  const nebula = createNebula(renderer);
+  const sky = new Mesh(...own(new SphereGeometry(230, 48, 32), nebula.material));
   const skyPivot = new Group();
   skyPivot.position.z = 50;
-  sky.rotation.set(0.5, 1.2, 0.5);
   skyPivot.add(sky);
+  // The far stars crowd together along the Milky Way.
+  const farStars = createStars(16000, random, () => {
+    const position = new Vector3();
+    let band = 0;
+    do {
+      position.set(range(-1, 1), range(-0.75, 0.75), -1).normalize();
+      band = Math.exp(-Math.pow(position.dot(GALAXY_POLE), 2) * 30);
+    } while (random() > 0.22 + 0.78 * band);
+    return { position: position.multiplyScalar(220), strength: 0.3 };
+  }, null);
+  geometries.push(farStars.geometry);
+  materials.push(farStars.material);
+  skyPivot.add(farStars.points);
   group.add(skyPivot);
+
+  const meteors = createMeteors();
+  geometries.push(meteors.geometry);
+  materials.push(meteors.material);
+  group.add(meteors.object);
 
   // ─── Moving space ───────────────────────────────────────────────────────────
   // Every planet has a spot on a flat map, in cm as seen at Saturn's depth. The
@@ -318,6 +403,7 @@ const createScene = (renderer: WebGLRenderer) => {
     };
   };
   const saturnStop = { ...stop(saturnSystem, heroAt.x, heroAt.y, 1), awayZ: -75 };
+  const sunStop = { ...stop(star.surface, -42, 24, 6), awayScale: 13 };
   const stops = [
     saturnStop,
     stop(jupiter, -19, 8, 6.4, -32),
@@ -327,6 +413,13 @@ const createScene = (renderer: WebGLRenderer) => {
     stop(neptune, -10, -15, 4.6),
     stop(moon, 8, -12, 3.6),
     stop(mars, 24, -8, 4.2),
+    sunStop,
+    stop(mercury, -23, 26, 4.2),
+    stop(io, -41, 4, 4.4),
+    stop(europa, -44, -15, 4.4),
+    stop(comet, 34, 24, 1.8),
+    stop(blackHole, 54, 6, 14, -34),
+    stop(galaxy, 30, -31, 15, -40),
   ];
   const travel = createTravel(stops, heroAt);
   let arrangedX = heroAt.x;
@@ -356,23 +449,32 @@ const createScene = (renderer: WebGLRenderer) => {
       s.object.scale.setScalar(mix(mix(s.awayScale, s.scale, opening), s.size, near) * zoom);
     }
 
+    sunGlow.position.copy(star.surface.position);
+    sunGlow.intensity = 45 * travel.nearness(sunStop);
+
     const movedX = x - heroAt.x;
     const movedY = y - heroAt.y;
+    // Stars are further off, so they move less.
+    starShift.set(movedX * 0.8, movedY * 0.8);
+    skyPivot.rotation.set(-movedY * 0.004, movedX * 0.004, 0);
+  };
+
+  const moveRubble = (): void => {
+    const movedX = travel.at.x - heroAt.x;
+    // Going down, it must not climb over what you came to see.
+    const movedY = Math.max(travel.at.y - heroAt.y, -8);
     // Room for a planet that has grown past the floor.
-    const floorDrop = Math.max(zoom - 1, 0) * 4;
-    // The rubble slides along underneath and comes round again.
+    const floorDrop = Math.max(travel.zoom - 1, 0) * 4;
+    // The rubble slides along underneath drifting slowly even when you are still, and comes round again.
     for (let i = 0; i < rubble.count; i++) {
       const home = rubbleHome[i]!;
       const edge = halfViewAt(home.z).w * 1.3;
       const k = (DEFAULT_HEAD_Z_CM - home.z) / heroDistance;
-      const slid = home.x - movedX * k + edge;
+      const slid = home.x + (clock.value * RUBBLE_DRIFT - movedX) * k + edge;
       rubble.instanceMatrix.array[i * 16 + 12] = slid - Math.floor(slid / (2 * edge)) * 2 * edge - edge;
       rubble.instanceMatrix.array[i * 16 + 13] = home.y - (movedY * 0.2 + floorDrop) * k;
     }
     rubble.instanceMatrix.needsUpdate = true;
-    // Stars are further off, so they move less.
-    starField.position.set(-movedX * 0.8, -movedY * 0.8, 0);
-    skyPivot.rotation.set(-movedY * 0.004, movedX * 0.004, 0);
   };
 
   const places: SoundPlaces = {
@@ -383,9 +485,12 @@ const createScene = (renderer: WebGLRenderer) => {
 
   const grabbables: Grabbable[] = [
     { object: saturnSystem, loose: false, solid: saturn.scale.x, reach: 6, extra: ring },
-    ...[jupiter, earth, uranus, venus, mars, neptune, moon].map((object) => ({
+    ...[jupiter, earth, uranus, venus, mars, neptune, moon, star.surface, mercury, io, europa].map((object) => ({
       object, loose: false, solid: 1, reach: 1.15,
     })),
+    { object: nucleus, loose: false, solid: 1.2, reach: 3.5 },
+    { object: blackHole, loose: false, solid: 0.45, reach: 0.75 },
+    { object: galaxy, loose: false, solid: 0.35, reach: 0.6 },
     ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15 })),
   ];
 
@@ -398,6 +503,8 @@ const createScene = (renderer: WebGLRenderer) => {
       group.scale.setScalar(widthCm / DESIGN_WIDTH_CM);
     },
     update(dt: number): void {
+      clock.value += dt;
+      meteors.update(dt);
       for (const s of spinning) s.object.rotateOnAxis(s.axis, s.speed * dt);
     },
     /** Pull space by a share of the screen, or zoom; left alone it glides to rest. */
@@ -411,11 +518,13 @@ const createScene = (renderer: WebGLRenderer) => {
         seen: pull.seen,
       });
       arrange();
+      moveRubble();
     },
     dispose(): void {
       group.removeFromParent();
       sun.shadow.map?.dispose();
       rubble.dispose();
+      nebula.dispose();
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
     },
   };
