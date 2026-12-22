@@ -40,15 +40,27 @@ export interface BloomProfile {
   threshold: number;
 }
 
+export interface GradeProfile {
+  grain: number;
+  vignette: number;
+  /** 0 = neutral, 1 = shadows pulled hard toward blue. */
+  cold: number;
+  exposure: number;
+}
+
 export interface AppContext {
   scene: Scene;
   camera: PerspectiveCamera;
   renderer: WebGLRenderer;
   setBloom(profile: BloomProfile | null): void;
+  /** null restores the default (space) grade. */
+  setGrade(profile: GradeProfile | null): void;
 }
 
 export interface SceneModule {
   init(ctx: AppContext): void;
+  /** Override the physical-size mapping, e.g. to keep a composed scene framed. */
+  screenCm?(size: ViewportSize): ScreenDimensionsCm;
   update(dt: number, frameState: FrameState): void;
   resize(size: ViewportSize): void;
   dispose(): void;

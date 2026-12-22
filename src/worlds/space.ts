@@ -11,16 +11,12 @@ import {
   DirectionalLight,
   DoubleSide,
   Group,
-  Line,
-  LineBasicMaterial,
-  LoadingManager,
   Material,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
-  PointLight,
   Points,
   RingGeometry,
   ShaderMaterial,
@@ -28,21 +24,22 @@ import {
   SRGBColorSpace,
   Texture,
   TextureLoader,
-  TorusGeometry,
   Vector3,
 } from "three";
 import {
   COMET_INTERVAL_MAX,
   COMET_INTERVAL_MIN,
+  CSS_PX_PER_CM,
   HEAD_STILL_DURATION,
   MOON_ORBIT_PERIOD,
-  MOON_ORBIT_RADIUS,
-  SCREEN_DIMENSIONS_CM,
   SPACE_WORLD_CONFIG,
   SUPERNOVA_INTERVAL_MAX,
   SUPERNOVA_INTERVAL_MIN,
   WARP_INTERVAL_MAX,
   WARP_INTERVAL_MIN,
+  WINDOW_CLOSE_LEAN_CM,
+  WINDOW_REFERENCE_CM,
+  WINDOW_SCALE,
 } from "../shared/constants";
 import { createSpaceAudio } from "../core/audio";
 import type { EventPanner } from "../core/audio";
@@ -54,15 +51,16 @@ import type { AppContext, FrameState, SceneModule, ViewportSize } from "../share
 const STAR_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uOpacityScale;
+  uniform float uSizeScale;
   attribute float aPhase;
   attribute float aSize;
   varying float vOpacity;
 
   void main() {
-    float twinkle = 0.55 + 0.45 * sin(uTime * 2.8 + aPhase);
+    float twinkle = 0.6 + 0.4 * sin(uTime * 2.4 + aPhase);
     vOpacity = twinkle * uOpacityScale;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * twinkle * (180.0 / -mvPosition.z);
+    gl_PointSize = min(aSize * twinkle * (uSizeScale / -mvPosition.z), 26.0);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
@@ -73,10 +71,89 @@ const STAR_FRAG = /* glsl */ `
 
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
-    float dist = length(uv);
-    if (dist > 0.5) discard;
-    float alpha = (1.0 - smoothstep(0.3, 0.5, dist)) * vOpacity;
+    float d = length(uv) * 2.0;
+    if (d > 1.0) discard;
+    float alpha = pow(smoothstep(1.0, 0.0, d), 1.8) * vOpacity;
     gl_FragColor = vec4(uColor, alpha);
+  }
+`;
+
+// Layered value-noise nebula with slow domain-warped drift.
+const NEBULA_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const NEBULA_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float noise(in vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+      v += a * noise(p);
+      p *= 2.03;
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec2 uv = vUv - 0.5;
+    float r = length(uv) * 2.0;
+    float falloff = smoothstep(1.0, 0.2, r);
+    vec2 q = vec2(
+      fbm(uv * 3.0 + uTime * 0.012),
+      fbm(uv * 3.0 + vec2(5.2, 1.3) - uTime * 0.009)
+    );
+    float n = fbm(uv * 2.4 + q * 1.7);
+    float density = smoothstep(0.24, 0.8, n) * falloff;
+    vec3 col = mix(uColorB, uColorA, smoothstep(0.3, 0.85, n));
+    gl_FragColor = vec4(col, density * uOpacity);
+  }
+`;
+
+// Fresnel rim used for planet atmospheres (rendered on a BackSide shell).
+const ATMO_VERT = /* glsl */ `
+  uniform float uPower;
+  varying float vFresnel;
+  void main() {
+    vec3 n = normalize(normalMatrix * normal);
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vec3 viewDir = normalize(-mvPosition.xyz);
+    vFresnel = pow(1.0 - abs(dot(n, viewDir)), uPower);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const ATMO_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uIntensity;
+  varying float vFresnel;
+  void main() {
+    gl_FragColor = vec4(uColor, vFresnel * uIntensity);
   }
 `;
 
@@ -84,21 +161,8 @@ const STAR_FRAG = /* glsl */ `
 
 const rnd = (min: number, max: number): number => min + Math.random() * (max - min);
 
-const makeNebulaTexture = (coreColor: string, outerColor: string): CanvasTexture => {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d")!;
-  const gradient = ctx.createRadialGradient(128, 128, 18, 128, 128, 128);
-  gradient.addColorStop(0, coreColor);
-  gradient.addColorStop(0.45, outerColor);
-  gradient.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-};
+const easeInOutCubic = (t: number): number =>
+  t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 
 const makeCometTailTexture = (): CanvasTexture => {
   const canvas = document.createElement("canvas");
@@ -116,38 +180,46 @@ const makeCometTailTexture = (): CanvasTexture => {
   return tex;
 };
 
-type StarKind = "deep" | "shallow" | "warm";
+type StarKind = "deep" | "shallow" | "warm" | "dust";
 
 const createStarGeometry = (count: number, kind: StarKind): BufferGeometry => {
   const positions = new Float32Array(count * 3);
   const phases = new Float32Array(count);
   const sizes = new Float32Array(count);
-  const halfW = SCREEN_DIMENSIONS_CM.width / 2;
-  const halfH = SCREEN_DIMENSIONS_CM.height / 2;
+  const halfW = WINDOW_REFERENCE_CM.width / 2;
+  const halfH = WINDOW_REFERENCE_CM.height / 2;
   for (let i = 0; i < count; i++) {
     const idx = i * 3;
     if (kind === "deep" || kind === "warm") {
-      positions[idx] = rnd(-240, 240);
-      positions[idx + 1] = rnd(-140, 140);
+      positions[idx] = rnd(-480, 480);
+      positions[idx + 1] = rnd(-300, 300);
       positions[idx + 2] = rnd(SPACE_WORLD_CONFIG.deepStarZMin, SPACE_WORLD_CONFIG.deepStarZMax);
-    } else {
+    } else if (kind === "shallow") {
+      // Edge stars: just outside the neutral view, discovered by peeking.
       positions[idx + 2] = rnd(SPACE_WORLD_CONFIG.shallowStarZMin, SPACE_WORLD_CONFIG.shallowStarZMax);
       let sx: number, sy: number;
       do {
-        sx = rnd(-halfW * 1.8, halfW * 1.8);
-        sy = rnd(-halfH * 1.8, halfH * 1.8);
+        sx = rnd(-halfW * 1.9, halfW * 1.9);
+        sy = rnd(-halfH * 1.9, halfH * 1.9);
       } while (Math.abs(sx) < halfW * 0.95 && Math.abs(sy) < halfH * 0.95);
       positions[idx] = sx;
       positions[idx + 1] = sy;
+    } else {
+      // Near-field dust floating just behind the glass — the parallax seller.
+      positions[idx] = rnd(-100, 100);
+      positions[idx + 1] = rnd(-65, 65);
+      positions[idx + 2] = rnd(-40, -8);
     }
     phases[i] = Math.random() * Math.PI * 2;
     const r = Math.random();
     if (kind === "deep") {
-      sizes[i] = r < 0.82 ? rnd(0.45, 1.35) : r < 0.96 ? rnd(1.35, 2.4) : rnd(2.4, 3.1);
+      sizes[i] = r < 0.82 ? rnd(0.5, 1.4) : r < 0.96 ? rnd(1.4, 2.6) : rnd(2.6, 3.4);
     } else if (kind === "shallow") {
-      sizes[i] = r < 0.72 ? rnd(1.2, 2.6) : r < 0.93 ? rnd(2.6, 4.2) : rnd(4.2, 5.6);
-    } else {
+      sizes[i] = r < 0.72 ? rnd(1.0, 2.0) : rnd(2.0, 3.2);
+    } else if (kind === "warm") {
       sizes[i] = rnd(0.9, 2.8);
+    } else {
+      sizes[i] = rnd(0.4, 1.2);
     }
   }
   const geo = new BufferGeometry();
@@ -157,12 +229,13 @@ const createStarGeometry = (count: number, kind: StarKind): BufferGeometry => {
   return geo;
 };
 
-const makeStarMaterial = (color: number): ShaderMaterial =>
+const makeStarMaterial = (color: number, sizeScale: number): ShaderMaterial =>
   new ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uColor: { value: new Color(color) },
       uOpacityScale: { value: 1.0 },
+      uSizeScale: { value: sizeScale },
     },
     vertexShader: STAR_VERT,
     fragmentShader: STAR_FRAG,
@@ -170,148 +243,84 @@ const makeStarMaterial = (color: number): ShaderMaterial =>
     depthWrite: false,
   });
 
-const createStation = (): Group => {
-  const g = new Group();
-  const hullMat = new MeshStandardMaterial({ color: 0x4a5060, roughness: 0.8, metalness: 0.55 });
-  g.add(new Mesh(new CylinderGeometry(2.5, 2.5, 20, 10), hullMat));
-
-  const armMat = new MeshStandardMaterial({ color: 0x3a4050, roughness: 0.85, metalness: 0.5 });
-  [0, Math.PI / 2].forEach((ry) => {
-    const arm = new Mesh(new CylinderGeometry(0.9, 0.9, 16, 8), armMat);
-    arm.rotation.z = Math.PI / 2;
-    arm.rotation.y = ry;
-    g.add(arm);
-  });
-
-  const panelMat = new MeshStandardMaterial({ color: 0x1a2c4a, roughness: 0.7, metalness: 0.45 });
-  [-10, 10].forEach((px) => {
-    const p = new Mesh(new BoxGeometry(0.3, 7, 12), panelMat);
-    p.position.set(px, 0, 0);
-    g.add(p);
-  });
-
-  const winMat = new MeshStandardMaterial({
-    color: 0xffaa22,
-    emissive: 0xffaa22,
-    emissiveIntensity: 2.5,
-  });
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    const w = new Mesh(new BoxGeometry(0.35, 0.35, 0.2), winMat);
-    w.position.set(Math.cos(a) * 2.65, rnd(-8, 8), Math.sin(a) * 2.65);
-    g.add(w);
-  }
-
-  // Tunable starting position — adjust after pan feel is confirmed
-  g.position.set(90, -5, -125);
-  g.rotation.y = 0.4;
-  return g;
-};
+// Shutter behaviour
+const SHUTTER_OPEN_SECONDS = 1.8;
+const SHUTTER_CLOSE_SECONDS = 1.1;
+const ABSENT_GRACE_SECONDS = 2.0;
+const BOOT_HOLD_SECONDS = 0.8;
 
 // ─── World ────────────────────────────────────────────────────────────────────
 
 export const createSpaceWorld = (): SceneModule => {
   let sceneCtx: AppContext | null = null;
   let time = 0;
+  let reducedMotion = false;
 
-  // Scene group (all world objects, rotated by drag pan)
+  // Everything created in init gets tracked here and torn down in dispose.
+  const geometries: BufferGeometry[] = [];
+  const materials: Material[] = [];
+  const textures: Texture[] = [];
+
+  const track = <T extends Mesh | Points>(obj: T): T => {
+    geometries.push(obj.geometry as BufferGeometry);
+    if (Array.isArray(obj.material)) {
+      materials.push(...obj.material);
+    } else {
+      materials.push(obj.material);
+    }
+    return obj;
+  };
+
+  // Scene graph roots
   let sceneGroup: Group | null = null;
+  let skybox: Mesh | null = null;
+  let ambient: AmbientLight | null = null;
 
-  // Stars
+  // ── The window (wall, well, shutters, glass) ────────────────────────────────
+  let windowGroup: Group | null = null;
+  const windowGeometries: BufferGeometry[] = [];
+  const windowMaterials: Material[] = [];
+  let shutterTop: Mesh | null = null;
+  let shutterBottom: Mesh | null = null;
+  let seamMaterial: MeshStandardMaterial | null = null;
+  let stripMaterial: MeshStandardMaterial | null = null;
+  let shutterClosedY = 0;
+  let shutterParkedY = 0;
+
+  // Shutter state: continuous progress eased toward a presence-driven target.
+  let shutterProgress = 0; // 0 = closed, 1 = open
+  let shutterTarget = 0;
+  let absentTimer = 0;
+  let bootHold = BOOT_HOLD_SECONDS;
+  let stripFlashTimer = 0;
+
+  // Stars & dust
   let deepStars: Points | null = null;
   let shallowStars: Points | null = null;
   let warmStars: Points | null = null;
+  let dustMotes: Points | null = null;
 
   // Nebula
-  let nebulaTextures: CanvasTexture[] = [];
   let nebulaLayers: Mesh[] = [];
-  let nebulaBaseOpacities: number[] = [];
 
-  // Scene objects
-  let portalRing: Mesh | null = null;
-  let portalRingDepth = 3;
-  let skybox: Mesh | null = null;
+  // Planets & props
   let jupiter: Mesh | null = null;
   let saturn: Mesh | null = null;
-  let saturnRing: Mesh | null = null;
   let mars: Mesh | null = null;
   let earth: Mesh | null = null;
   let earthClouds: Mesh | null = null;
   let moon: Mesh | null = null;
-  let moonOrbitLine: Line | null = null;
   let moonOrbitAngle = 0;
+  let beaconStar: Mesh | null = null;
   let station: Group | null = null;
-  let jupiterRim: PointLight | null = null;
-  let ambient: AmbientLight | null = null;
-  let directional: DirectionalLight | null = null;
-  let nasaTextures: Texture[] = [];
-  let loadingProgress = 0;
-  let perfProbeActive = false;
-  let perfProbePhase: "baseline" | "bloomOff" | "starsOff" | "restore" | "done" = "baseline";
-  let perfProbeElapsed = 0;
-  let perfProbeFrames = 0;
-  let perfProbeDt = 0;
-  let perfProbeBaseline = 0;
-  let perfProbeBloomOff = 0;
-  let perfProbeStarsOff = 0;
 
-  const beginPerfPhase = (phase: typeof perfProbePhase, ctx: AppContext): void => {
-    perfProbePhase = phase;
-    perfProbeElapsed = 0;
-    perfProbeFrames = 0;
-    perfProbeDt = 0;
-    if (phase === "bloomOff") {
-      ctx.setBloom(null);
-      console.log("[space-perf] bloom disabled sample started");
-    } else if (phase === "starsOff") {
-      ctx.setBloom(spaceBloomProfile);
-      if (deepStars) deepStars.visible = false;
-      if (shallowStars) shallowStars.visible = false;
-      if (warmStars) warmStars.visible = false;
-      console.log("[space-perf] stars disabled sample started");
-    } else if (phase === "restore") {
-      if (deepStars) deepStars.visible = true;
-      if (shallowStars) shallowStars.visible = true;
-      if (warmStars) warmStars.visible = true;
-      ctx.setBloom(spaceBloomProfile);
-    }
-  };
-
-  const averageFpsForProbe = (): number => {
-    if (perfProbeDt <= 0 || perfProbeFrames <= 0) return 0;
-    return perfProbeFrames / perfProbeDt;
-  };
-
-  const updatePortalFrameRing = (): void => {
-    if (!sceneCtx || !portalRing) return;
-    const camera = sceneCtx.camera;
-    const ringDistance = portalRingDepth;
-    const halfHeight = Math.tan((MathUtils.degToRad(camera.fov) * 0.5)) * ringDistance;
-    const halfWidth = halfHeight * camera.aspect;
-    const ringRadius = Math.hypot(halfWidth, halfHeight) * 1.01;
-    const tubeRadius = ringRadius * 0.016;
-    portalRing.geometry.dispose();
-    portalRing.geometry = new TorusGeometry(ringRadius, tubeRadius, 20, 96);
-    portalRing.position.set(0, 0, -ringDistance);
-  };
-
-  // Warp pool
+  // Events
   let warpPool: Array<{ mesh: Mesh; state: "idle" | "animating"; elapsed: number; duration: number }> = [];
   let warpSpawnTimer = 0;
   let warpNextSpawn = rnd(WARP_INTERVAL_MIN, WARP_INTERVAL_MAX);
-  let ringFlashTimer = 0;
 
-  // Audio
-  let audio: ReturnType<typeof createSpaceAudio> | null = null;
-  let cometPanner: EventPanner | null = null;
-  let supernovaPanner: EventPanner | null = null;
-  let shootingPanner: EventPanner | null = null;
-  let warpPanner: EventPanner | null = null;
-
-  // Comet
   let cometGroup: Group | null = null;
   let cometNucleus: Mesh | null = null;
-  let cometTailTex: CanvasTexture | null = null;
   let cometActive = false;
   let cometElapsed = 0;
   let cometDuration = 5;
@@ -320,13 +329,11 @@ export const createSpaceWorld = (): SceneModule => {
   const cometStartPos = new Vector3();
   const cometEndPos = new Vector3();
 
-  // Supernova
   let supernovaMesh: Mesh | null = null;
   let supernovaElapsed = -1;
   let supernovaTimer = 0;
   let supernovaNextAt = rnd(SUPERNOVA_INTERVAL_MIN, SUPERNOVA_INTERVAL_MAX);
 
-  // Shooting star
   let shootingStarMesh: Mesh | null = null;
   let shootingStarActive = false;
   let shootingStarElapsed = 0;
@@ -334,27 +341,280 @@ export const createSpaceWorld = (): SceneModule => {
   let prevHeadX = 0;
   let prevHeadY = 0;
 
-  // Arrival sequence
-  type ArrivalPhase = "warp" | "transition" | "zoom" | "done";
-  let arrivalPhase: ArrivalPhase = "warp";
-  let arrivalElapsed = 0;
-  let arrivalOverlay: Mesh | null = null;
-  let arrivalWarpMeshes: Mesh[] = [];
-  let arrivalSoundPlayed = false;
+  // Audio
+  let audio: ReturnType<typeof createSpaceAudio> | null = null;
+  let cometPanner: EventPanner | null = null;
+  let supernovaPanner: EventPanner | null = null;
+  let shootingPanner: EventPanner | null = null;
+  let warpPanner: EventPanner | null = null;
 
-  // ─── Comet spawn ───────────────────────────────────────────────────────────
+  const MOON_ORBIT_R = 32;
+
+  // ─── Builders ───────────────────────────────────────────────────────────────
+
+  const makeAtmosphere = (
+    radius: number,
+    color: number,
+    power: number,
+    intensity: number,
+  ): Mesh => {
+    const mesh = new Mesh(
+      new SphereGeometry(radius, 48, 48),
+      new ShaderMaterial({
+        uniforms: {
+          uColor: { value: new Color(color) },
+          uPower: { value: power },
+          uIntensity: { value: intensity },
+        },
+        vertexShader: ATMO_VERT,
+        fragmentShader: ATMO_FRAG,
+        transparent: true,
+        blending: AdditiveBlending,
+        side: BackSide,
+        depthWrite: false,
+      }),
+    );
+    return track(mesh);
+  };
+
+  const makeNebulaLayer = (
+    size: number,
+    colorA: number,
+    colorB: number,
+    opacity: number,
+    position: [number, number, number],
+    rotationZ: number,
+  ): Mesh => {
+    const mesh = new Mesh(
+      new PlaneGeometry(size, size),
+      new ShaderMaterial({
+        uniforms: {
+          uTime: { value: Math.random() * 100 },
+          uColorA: { value: new Color(colorA) },
+          uColorB: { value: new Color(colorB) },
+          uOpacity: { value: opacity },
+        },
+        vertexShader: NEBULA_VERT,
+        fragmentShader: NEBULA_FRAG,
+        transparent: true,
+        blending: AdditiveBlending,
+        depthWrite: false,
+        side: DoubleSide,
+      }),
+    );
+    mesh.position.set(...position);
+    mesh.rotation.z = rotationZ;
+    return track(mesh);
+  };
+
+  const createStation = (): Group => {
+    const g = new Group();
+    const hullMat = new MeshStandardMaterial({ color: 0x4a5060, roughness: 0.8, metalness: 0.55 });
+    materials.push(hullMat);
+    const hull = new Mesh(new CylinderGeometry(2.5, 2.5, 20, 10), hullMat);
+    geometries.push(hull.geometry);
+    g.add(hull);
+
+    const armMat = new MeshStandardMaterial({ color: 0x3a4050, roughness: 0.85, metalness: 0.5 });
+    materials.push(armMat);
+    [0, Math.PI / 2].forEach((ry) => {
+      const arm = new Mesh(new CylinderGeometry(0.9, 0.9, 16, 8), armMat);
+      geometries.push(arm.geometry);
+      arm.rotation.z = Math.PI / 2;
+      arm.rotation.y = ry;
+      g.add(arm);
+    });
+
+    const panelMat = new MeshStandardMaterial({ color: 0x1a2c4a, roughness: 0.7, metalness: 0.45 });
+    materials.push(panelMat);
+    [-10, 10].forEach((px) => {
+      const p = new Mesh(new BoxGeometry(0.3, 7, 12), panelMat);
+      geometries.push(p.geometry);
+      p.position.set(px, 0, 0);
+      g.add(p);
+    });
+
+    const winMat = new MeshStandardMaterial({
+      color: 0xffaa22,
+      emissive: 0xffaa22,
+      emissiveIntensity: 3.5,
+    });
+    materials.push(winMat);
+    const winGeo = new BoxGeometry(0.35, 0.35, 0.2);
+    geometries.push(winGeo);
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      const w = new Mesh(winGeo, winMat);
+      w.position.set(Math.cos(a) * 2.65, rnd(-8, 8), Math.sin(a) * 2.65);
+      g.add(w);
+    }
+
+    g.position.set(95, -28, -140);
+    g.rotation.y = 0.4;
+    g.scale.setScalar(1.5);
+    return g;
+  };
+
+  /**
+   * The physical window: a matte wall with a recessed well (a rectangular
+   * tunnel with real thickness), an emissive light strip lining the far inner
+   * edge, heavy shutter plates that slide apart, and a whisper of glass.
+   * Rebuilt whenever the viewport (and so the aperture) changes.
+   */
+  const rebuildWindow = (screenWidthCm: number, screenHeightCm: number): void => {
+    if (!sceneCtx) return;
+
+    if (windowGroup) {
+      sceneCtx.scene.remove(windowGroup);
+      windowGeometries.forEach((g) => g.dispose());
+      windowMaterials.forEach((m) => m.dispose());
+      windowGeometries.length = 0;
+      windowMaterials.length = 0;
+      windowGroup = null;
+      shutterTop = null;
+      shutterBottom = null;
+      seamMaterial = null;
+      stripMaterial = null;
+    }
+
+    const W = screenWidthCm * WINDOW_SCALE;
+    const H = screenHeightCm * WINDOW_SCALE;
+    const t = 5; // frame thickness
+    const depth = 9; // well depth
+    const zMid = -depth / 2 + 0.5;
+
+    windowGroup = new Group();
+
+    const wget = <T extends Mesh>(mesh: T): T => {
+      windowGeometries.push(mesh.geometry as BufferGeometry);
+      windowMaterials.push(mesh.material as Material);
+      windowGroup!.add(mesh);
+      return mesh;
+    };
+
+    // Room wall around the window — what you see when you lean back.
+    const wallMat = new MeshStandardMaterial({ color: 0x0b0d12, roughness: 0.95, metalness: 0.1 });
+    windowMaterials.push(wallMat);
+    const wallSlabs: Array<[number, number, number, number]> = [
+      // [width, height, x, y]
+      [900, 320, 0, H / 2 + t + 160],
+      [900, 320, 0, -(H / 2 + t + 160)],
+      [320, H + 2 * t, -(W / 2 + t + 160), 0],
+      [320, H + 2 * t, W / 2 + t + 160, 0],
+    ];
+    for (const [w, h, x, y] of wallSlabs) {
+      const slab = new Mesh(new PlaneGeometry(w, h), wallMat);
+      windowGeometries.push(slab.geometry);
+      slab.position.set(x, y, 0.5);
+      windowGroup.add(slab);
+    }
+
+    // Well walls: a rectangular tunnel from the room face into space.
+    const wellMat = new MeshStandardMaterial({ color: 0x1c2026, roughness: 0.5, metalness: 0.7 });
+    windowMaterials.push(wellMat);
+    const wellWalls: Array<[number, number, number, number, number]> = [
+      // [width, height, depth(z-size) → via Box args below] handled inline
+      [W + 2 * t, t, 0, H / 2 + t / 2, zMid],
+      [W + 2 * t, t, 0, -(H / 2 + t / 2), zMid],
+      [t, H, -(W / 2 + t / 2), 0, zMid],
+      [t, H, W / 2 + t / 2, 0, zMid],
+    ];
+    for (const [w, h, x, y, z] of wellWalls) {
+      const wall = new Mesh(new BoxGeometry(w, h, depth), wellMat);
+      windowGeometries.push(wall.geometry);
+      wall.position.set(x, y, z);
+      windowGroup.add(wall);
+    }
+
+    // Emissive strip lining the far inner edge of the well.
+    stripMaterial = new MeshStandardMaterial({
+      color: 0x0a2030,
+      emissive: 0x35b0ff,
+      emissiveIntensity: 1.6,
+      roughness: 0.4,
+      metalness: 0.2,
+    });
+    windowMaterials.push(stripMaterial);
+    const stripZ = -depth + 0.9;
+    const strips: Array<[number, number, number, number]> = [
+      [W - 0.6, 0.28, 0, H / 2 - 0.35],
+      [W - 0.6, 0.28, 0, -(H / 2 - 0.35)],
+      [0.28, H - 0.6, -(W / 2 - 0.35), 0],
+      [0.28, H - 0.6, W / 2 - 0.35, 0],
+    ];
+    for (const [w, h, x, y] of strips) {
+      const strip = new Mesh(new BoxGeometry(w, h, 0.28), stripMaterial);
+      windowGeometries.push(strip.geometry);
+      strip.position.set(x, y, stripZ);
+      windowGroup.add(strip);
+    }
+
+    // Shutter plates — heavy metal, meeting at the horizontal midline.
+    const plateH = H / 2 + 3;
+    const plateMat = new MeshStandardMaterial({ color: 0x2a2e36, roughness: 0.5, metalness: 0.8 });
+    seamMaterial = new MeshStandardMaterial({
+      color: 0x081820,
+      emissive: 0x2fa8ff,
+      emissiveIntensity: 1.0,
+      roughness: 0.4,
+      metalness: 0.3,
+    });
+    windowMaterials.push(plateMat, seamMaterial);
+
+    shutterClosedY = plateH / 2;
+    shutterParkedY = H / 2 + 0.6 + plateH / 2;
+
+    const makePlate = (isTop: boolean): Mesh => {
+      const plate = new Mesh(new BoxGeometry(W + 8, plateH, 0.9), plateMat);
+      windowGeometries.push(plate.geometry);
+      const seam = new Mesh(new BoxGeometry(W + 8, 0.3, 1.0), seamMaterial!);
+      windowGeometries.push(seam.geometry);
+      seam.position.y = isTop ? -plateH / 2 + 0.15 : plateH / 2 - 0.15;
+      plate.add(seam);
+      plate.position.z = -3.5;
+      windowGroup!.add(plate);
+      return plate;
+    };
+    shutterTop = makePlate(true);
+    shutterBottom = makePlate(false);
+
+    // Glass: a whisper of blue at the aperture.
+    const glass = wget(
+      new Mesh(
+        new PlaneGeometry(W, H),
+        new MeshBasicMaterial({
+          color: 0x88bbff,
+          transparent: true,
+          opacity: 0.035,
+          depthWrite: false,
+        }),
+      ),
+    );
+    glass.position.z = 0.02;
+    glass.renderOrder = 50;
+
+    sceneCtx.scene.add(windowGroup);
+    applyShutterProgress();
+  };
+
+  const applyShutterProgress = (): void => {
+    if (!shutterTop || !shutterBottom) return;
+    const eased = easeInOutCubic(shutterProgress);
+    shutterTop.position.y = MathUtils.lerp(shutterClosedY, shutterParkedY, eased);
+    shutterBottom.position.y = -MathUtils.lerp(shutterClosedY, shutterParkedY, eased);
+  };
 
   const spawnComet = (): void => {
     const fromLeft = Math.random() < 0.5;
     cometStartPos.set(
-      fromLeft ? rnd(-150, -90) : rnd(90, 150),
-      rnd(-20, 30),
-      rnd(-200, -120),
+      fromLeft ? rnd(-260, -160) : rnd(160, 260),
+      rnd(-40, 50),
+      rnd(-280, -160),
     );
     cometEndPos.set(
-      fromLeft ? rnd(90, 150) : rnd(-150, -90),
-      rnd(-20, 15),
-      rnd(-160, -80),
+      fromLeft ? rnd(160, 260) : rnd(-260, -160),
+      rnd(-40, 30),
+      rnd(-220, -110),
     );
     cometDuration = rnd(4.5, 6.5);
     cometElapsed = 0;
@@ -362,49 +622,9 @@ export const createSpaceWorld = (): SceneModule => {
     if (cometGroup) {
       cometGroup.position.copy(cometStartPos);
       cometGroup.visible = true;
-      // Orient so tail faces away from travel direction
       cometGroup.lookAt(cometEndPos);
     }
     cometPanner?.playBurst("comet");
-  };
-
-  // ─── Disposal helpers ──────────────────────────────────────────────────────
-
-  const disposeMesh = (mesh: Mesh | null): void => {
-    if (!mesh || !sceneCtx) return;
-    mesh.geometry.dispose();
-    if (Array.isArray(mesh.material)) {
-      mesh.material.forEach((m: Material) => m.dispose());
-    } else {
-      mesh.material.dispose();
-    }
-    sceneCtx.scene.remove(mesh);
-  };
-
-  const disposePoints = (pts: Points | null): void => {
-    if (!pts || !sceneCtx) return;
-    pts.geometry.dispose();
-    if (Array.isArray(pts.material)) {
-      pts.material.forEach((m: Material) => m.dispose());
-    } else {
-      pts.material.dispose();
-    }
-    sceneCtx.scene.remove(pts);
-  };
-
-  const disposeGroup = (grp: Group | null): void => {
-    if (!grp || !sceneCtx) return;
-    grp.traverse((obj) => {
-      if (obj instanceof Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m: Material) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
-    sceneGroup?.remove(grp);
   };
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -413,17 +633,18 @@ export const createSpaceWorld = (): SceneModule => {
     init(ctx) {
       sceneCtx = ctx;
       time = 0;
-      arrivalPhase = "warp";
-      arrivalElapsed = 0;
-      arrivalSoundPlayed = false;
-      moonOrbitAngle = 0;
-      loadingProgress = 0;
+      reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      moonOrbitAngle = rnd(0, Math.PI * 2);
       headStillTimer = 0;
       prevHeadX = 0;
       prevHeadY = 0;
       warpSpawnTimer = 0;
       warpNextSpawn = rnd(WARP_INTERVAL_MIN, WARP_INTERVAL_MAX);
-      ringFlashTimer = 0;
+      stripFlashTimer = 0;
+      shutterProgress = 0;
+      shutterTarget = 0;
+      absentTimer = 0;
+      bootHold = BOOT_HOLD_SECONDS;
 
       ctx.setBloom(spaceBloomProfile);
       ctx.scene.background = new Color(0x04060c);
@@ -431,250 +652,121 @@ export const createSpaceWorld = (): SceneModule => {
       // Audio
       audio = createSpaceAudio();
       audio.resumeOnInteraction();
+      audio.setWindowMix(0);
       cometPanner = audio.createEventPanner();
       supernovaPanner = audio.createEventPanner();
       shootingPanner = audio.createEventPanner();
       warpPanner = audio.createEventPanner();
 
-      // Scene group
       sceneGroup = new Group();
       ctx.scene.add(sceneGroup);
 
-      // Loader-managed NASA textures (placeholder materials are swapped when fully loaded)
-      const manager = new LoadingManager(
-        () => {
-          loadingProgress = 1;
-          console.log("[space] all texture loads completed");
-        },
-        (_url, loaded, total) => {
-          loadingProgress = total > 0 ? loaded / total : 1;
-        },
-      );
-      manager.onError = (url) => {
-        console.warn("Failed texture load:", url);
-      };
-      const loader = new TextureLoader(manager);
-      const loadTextureWithFallback = (
-        label: string,
-        preferredPath: string,
-        fallbackPath: string,
-        isColorTexture: boolean,
-      ): Texture => {
-        const tex = new Texture();
-        if (isColorTexture) {
-          tex.colorSpace = SRGBColorSpace;
-        }
-        const applyLoadedTexture = (loaded: Texture) => {
-          tex.image = loaded.image;
-          tex.needsUpdate = true;
-        };
-        const tryFallback = () => {
-          loader.load(
-            fallbackPath,
-            (loaded) => {
-              if (isColorTexture) loaded.colorSpace = SRGBColorSpace;
-              applyLoadedTexture(loaded);
-              console.log(`[space] ${label} loaded from fallback: ${fallbackPath}`);
-            },
-            undefined,
-            () => {
-              console.error(
-                `[space] ${label} failed to load from preferred and fallback paths`,
-                { preferredPath, fallbackPath },
-              );
-            },
-          );
-        };
-        loader.load(
-          preferredPath,
-          (loaded) => {
-            if (isColorTexture) loaded.colorSpace = SRGBColorSpace;
-            applyLoadedTexture(loaded);
-            console.log(`[space] ${label} loaded: ${preferredPath}`);
-          },
-          undefined,
-          () => {
-            console.warn(`[space] ${label} preferred path failed, trying fallback`, {
-              preferredPath,
-              fallbackPath,
-            });
-            tryFallback();
-          },
-        );
-        nasaTextures.push(tex);
+      // Textures — all shipped in /public/textures, loaded directly.
+      const loader = new TextureLoader();
+      const loadTex = (name: string, srgb: boolean): Texture => {
+        const tex = loader.load(`/textures/${name}`, undefined, undefined, () => {
+          console.warn(`[space] texture failed to load: ${name}`);
+        });
+        if (srgb) tex.colorSpace = SRGBColorSpace;
+        textures.push(tex);
         return tex;
       };
 
-      const loadColorTexture = (label: string, name: string): Texture =>
-        loadTextureWithFallback(
-          label,
-          `/assets/textures/${name}`,
-          `/textures/${name}`,
-          true,
-        );
-      const loadDataTexture = (label: string, name: string): Texture =>
-        loadTextureWithFallback(
-          label,
-          `/assets/textures/${name}`,
-          `/textures/${name}`,
-          false,
-        );
+      const skyTexture = loadTex("2k_stars_milky_way.jpg", true);
+      const jupiterTexture = loadTex("2k_jupiter.jpg", true);
+      const saturnTexture = loadTex("2k_saturn.jpg", true);
+      const ringTexture = loadTex("2k_saturn_ring_alpha.png", true);
+      const marsTexture = loadTex("2k_mars.jpg", true);
+      const moonTexture = loadTex("2k_moon.jpg", true);
+      const earthDayTexture = loadTex("2k_earth_daymap.jpg", true);
+      const earthNightTexture = loadTex("2k_earth_nightmap.jpg", true);
+      const cloudTexture = loadTex("2k_earth_clouds.jpg", false);
 
-      const skyTexture = loadColorTexture("skybox", "2k_stars_milky_way.jpg");
-      const jupiterTexture = loadColorTexture("jupiter", "2k_jupiter.jpg");
-      const saturnTexture = loadColorTexture("saturn", "2k_saturn.jpg");
-      const ringTexture = loadDataTexture("saturnRing", "2k_saturn_ring_alpha.png");
-      const marsTexture = loadColorTexture("mars", "2k_mars.jpg");
-      const marsBump = loadDataTexture("marsBump", "marsbump1k.jpg");
-      const moonTexture = loadColorTexture("moon", "2k_moon.jpg");
-      const moonBump = loadDataTexture("moonBump", "moonbump1k.jpg");
-      const earthDayTexture = loadColorTexture("earthDay", "2k_earth_daymap.jpg");
-      const earthNightTexture = loadColorTexture("earthNight", "2k_earth_nightmap.jpg");
-      const earthBump = loadDataTexture("earthBump", "earthbump1k.jpg");
-      const cloudTexture = loadTextureWithFallback(
-        "earthClouds",
-        "/assets/textures/2k_earth_clouds.png",
-        "/textures/2k_earth_clouds.jpg",
-        false,
-      );
-
-      // Lights
-      directional = new DirectionalLight(0xfff5e0, 1.8);
-      directional.position.set(80, 40, 60);
-      jupiterRim = new PointLight(0xff8833, 2.0, 45);
-      jupiterRim.position.set(-40, 10, -70);
-      sceneGroup.add(directional, jupiterRim);
-      ambient = new AmbientLight(0x111122, 0.4);
+      // Lighting: warm key from the upper right (an unseen sun just off-frame),
+      // cool fill from the lower left, low ambient lift.
+      const keyLight = new DirectionalLight(0xffe9cc, 2.8);
+      keyLight.position.set(140, 90, 80);
+      const fillLight = new DirectionalLight(0x4a66b0, 0.3);
+      fillLight.position.set(-120, -40, -60);
+      sceneGroup.add(keyLight, fillLight);
+      ambient = new AmbientLight(0x1a2033, 0.35);
       ctx.scene.add(ambient);
 
-      // Milky Way sky sphere sits in scene root, not the rotating sceneGroup.
-      skybox = new Mesh(
-        new SphereGeometry(900, 32, 32),
-        new MeshBasicMaterial({
-          color: 0x000000,
-          map: skyTexture,
-          side: BackSide,
-          depthWrite: false,
-        }),
+      // Milky Way sky sphere (scene root — no parallax, it's at infinity).
+      skybox = track(
+        new Mesh(
+          new SphereGeometry(900, 48, 48),
+          new MeshBasicMaterial({
+            color: 0xd8d8e4,
+            map: skyTexture,
+            side: BackSide,
+            depthWrite: false,
+          }),
+        ),
       );
       skybox.renderOrder = -1;
+      skybox.rotation.z = 0.7;
       ctx.scene.add(skybox);
 
-      // Stars
-      deepStars = new Points(
-        createStarGeometry(SPACE_WORLD_CONFIG.deepStarCount, "deep"),
-        makeStarMaterial(0xc9dbff),
+      // Stars & dust
+      deepStars = track(
+        new Points(
+          createStarGeometry(SPACE_WORLD_CONFIG.deepStarCount, "deep"),
+          makeStarMaterial(0xdce8ff, 520),
+        ),
       );
-      shallowStars = new Points(
-        createStarGeometry(SPACE_WORLD_CONFIG.shallowStarCount, "shallow"),
-        makeStarMaterial(0xddf0ff),
+      shallowStars = track(
+        new Points(
+          createStarGeometry(SPACE_WORLD_CONFIG.shallowStarCount, "shallow"),
+          makeStarMaterial(0xe8f4ff, 130),
+        ),
       );
-      warmStars = new Points(
-        createStarGeometry(SPACE_WORLD_CONFIG.warmStarCount, "warm"),
-        makeStarMaterial(0xffcc88),
+      warmStars = track(
+        new Points(
+          createStarGeometry(SPACE_WORLD_CONFIG.warmStarCount, "warm"),
+          makeStarMaterial(0xffd9a0, 520),
+        ),
       );
-      sceneGroup.add(deepStars, shallowStars, warmStars);
+      dustMotes = track(
+        new Points(createStarGeometry(700, "dust"), makeStarMaterial(0xaabbdd, 280)),
+      );
+      (dustMotes.material as ShaderMaterial).uniforms.uOpacityScale.value = 0.5;
+      sceneGroup.add(deepStars, shallowStars, warmStars, dustMotes);
 
-      // Nebula cloud clusters — 3 sprites per region
-      const nebulaDefs = [
-        {
-          coreColor: "rgba(165,95,210,0.42)",
-          outerColor: "rgba(96,28,132,0.12)",
-          size: 190,
-          pos: [-24, 10, -195] as [number, number, number],
-          rot: 0.12,
-          opacity: 0.072,
-        },
-        {
-          coreColor: "rgba(110,208,188,0.36)",
-          outerColor: "rgba(45,123,105,0.10)",
-          size: 150,
-          pos: [54, 26, -135] as [number, number, number],
-          rot: -0.28,
-          opacity: 0.052,
-        },
-        {
-          coreColor: "rgba(245,172,95,0.30)",
-          outerColor: "rgba(120,62,20,0.09)",
-          size: 120,
-          pos: [-20, 10, -103] as [number, number, number],
-          rot: 0.38,
-          opacity: 0.043,
-        },
+      // Nebulae — deep purple heart, teal drift, faint ember.
+      nebulaLayers = [
+        makeNebulaLayer(560, 0xa055d5, 0x2a1060, 0.75, [-70, 25, -340], 0.15),
+        makeNebulaLayer(420, 0x40c8b0, 0x0c3a4a, 0.55, [120, -20, -280], -0.35),
+        makeNebulaLayer(460, 0xe09055, 0x50200e, 0.36, [-150, -55, -400], 0.6),
       ];
+      nebulaLayers.forEach((l) => sceneGroup!.add(l));
 
-      for (const def of nebulaDefs) {
-        for (let s = 0; s < 3; s++) {
-          const tex = makeNebulaTexture(def.coreColor, def.outerColor);
-          nebulaTextures.push(tex);
-          const size = def.size * rnd(0.5, 0.85);
-          const baseOpacity = def.opacity * rnd(0.7, 1.2);
-          const mesh = new Mesh(
-            new PlaneGeometry(size, size),
-            new MeshBasicMaterial({
-              map: tex,
-              transparent: true,
-              opacity: baseOpacity,
-              blending: AdditiveBlending,
-              depthWrite: false,
-              side: DoubleSide,
-            }),
-          );
-          mesh.position.set(
-            def.pos[0] + rnd(-def.size * 0.25, def.size * 0.25),
-            def.pos[1] + rnd(-def.size * 0.1, def.size * 0.1),
-            def.pos[2] + rnd(-12, 12),
-          );
-          mesh.rotation.z = def.rot + rnd(-0.4, 0.4);
-          nebulaLayers.push(mesh);
-          nebulaBaseOpacities.push(baseOpacity);
-          sceneGroup.add(mesh);
-        }
-      }
+      // The window itself (aperture from the reference size until first resize).
+      rebuildWindow(WINDOW_REFERENCE_CM.width / WINDOW_SCALE, WINDOW_REFERENCE_CM.height / WINDOW_SCALE);
 
-      // Portal ring as camera-edge frame (not a world prop).
-      portalRing = new Mesh(
-        new TorusGeometry(1, 0.02, 20, 96),
-        new MeshStandardMaterial({
-          color: 0x6fa8ff,
-          emissive: 0x1f59d9,
-          emissiveIntensity: 0.15,
-          roughness: 0.35,
-          metalness: 0.22,
-          depthTest: false,
-          depthWrite: false,
-        }),
+      // ── Planets ──────────────────────────────────────────────────────────
+      jupiter = track(
+        new Mesh(
+          new SphereGeometry(22, 64, 64),
+          new MeshStandardMaterial({ map: jupiterTexture, roughness: 0.85, metalness: 0.0 }),
+        ),
       );
-      portalRing.renderOrder = 95;
-      ctx.camera.add(portalRing);
-      updatePortalFrameRing();
+      jupiter.position.set(-38, 8, -60);
+      jupiter.rotation.z = 0.06;
+      jupiter.add(makeAtmosphere(22 * 1.025, 0xd8a86c, 4.5, 0.22));
 
-      // Planets (placeholder materials first, texture maps are attached by loader result).
-      jupiter = new Mesh(
-        new SphereGeometry(11, 64, 64),
-        new MeshStandardMaterial({
-          color: 0x73624c,
-          roughness: 0.85,
-          metalness: 0.0,
-          map: jupiterTexture,
-        }),
+      saturn = track(
+        new Mesh(
+          new SphereGeometry(15, 64, 64),
+          new MeshStandardMaterial({ map: saturnTexture, roughness: 0.8, metalness: 0.0 }),
+        ),
       );
-      jupiter.position.set(-22, 8, -85);
-
-      saturn = new Mesh(
-        new SphereGeometry(8.5, 64, 64),
-        new MeshStandardMaterial({
-          color: 0x9f8f73,
-          roughness: 0.8,
-          metalness: 0.0,
-          map: saturnTexture,
-        }),
-      );
-      saturn.position.set(48, -12, -190);
+      saturn.position.set(85, -18, -175);
       saturn.rotation.z = 0.47;
+      saturn.add(makeAtmosphere(15 * 1.025, 0xd9c79a, 4.5, 0.18));
 
-      const ringInnerRadius = 8.5 * 1.35;
-      const ringOuterRadius = 8.5 * 2.5;
+      const ringInnerRadius = 15 * 1.35;
+      const ringOuterRadius = 15 * 2.4;
       const ringGeo = new RingGeometry(ringInnerRadius, ringOuterRadius, 128);
       const ringPos = ringGeo.attributes.position;
       const ringUV = ringGeo.attributes.uv;
@@ -685,383 +777,258 @@ export const createSpaceWorld = (): SceneModule => {
         ringUV.setXY(i, normalised, 0.5);
       }
       ringGeo.attributes.uv.needsUpdate = true;
-      saturnRing = new Mesh(
-        ringGeo,
-        new MeshBasicMaterial({
-          map: ringTexture,
-          side: DoubleSide,
-          transparent: true,
-          depthWrite: false,
-          opacity: 0.88,
-          blending: AdditiveBlending,
-        }),
+      const saturnRing = track(
+        new Mesh(
+          ringGeo,
+          new MeshBasicMaterial({
+            map: ringTexture,
+            color: 0xcfc4ae,
+            side: DoubleSide,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.96,
+          }),
+        ),
       );
       saturnRing.rotation.x = Math.PI * 0.42;
       saturn.add(saturnRing);
 
-      mars = new Mesh(
-        new SphereGeometry(4.5, 48, 48),
-        new MeshStandardMaterial({
-          color: 0x7f4e33,
-          roughness: 0.95,
-          metalness: 0.0,
-          map: marsTexture,
-          bumpMap: marsBump,
-          bumpScale: 0.9,
-        }),
+      mars = track(
+        new Mesh(
+          new SphereGeometry(7, 48, 48),
+          new MeshStandardMaterial({ map: marsTexture, roughness: 0.95, metalness: 0.0 }),
+        ),
       );
-      mars.position.set(-65, 25, -260);
+      mars.position.set(-110, 36, -250);
+      mars.add(makeAtmosphere(7 * 1.03, 0xc07048, 4.2, 0.15));
 
-      earth = new Mesh(
-        new SphereGeometry(3.5, 48, 48),
-        new MeshStandardMaterial({
-          color: 0x4a6b8a,
-          map: earthDayTexture,
-          roughness: 0.7,
-          metalness: 0.05,
-          bumpMap: earthBump,
-          bumpScale: 0.4,
-          emissive: new Color(0xffaa44),
-          emissiveIntensity: 0.6,
-          emissiveMap: earthNightTexture,
-        }),
+      earth = track(
+        new Mesh(
+          new SphereGeometry(6.5, 48, 48),
+          new MeshStandardMaterial({
+            map: earthDayTexture,
+            roughness: 0.65,
+            metalness: 0.05,
+            emissive: new Color(0xffb658),
+            emissiveIntensity: 0.85,
+            emissiveMap: earthNightTexture,
+          }),
+        ),
       );
-      earth.position.set(30, 35, -340);
-      earthClouds = new Mesh(
-        new SphereGeometry(3.62, 48, 48),
-        new MeshStandardMaterial({
-          map: cloudTexture,
-          transparent: true,
-          opacity: 0.7,
-          depthWrite: false,
-          roughness: 0.9,
-          metalness: 0.0,
-        }),
+      earth.position.set(55, 40, -280);
+      earthClouds = track(
+        new Mesh(
+          new SphereGeometry(6.62, 48, 48),
+          new MeshStandardMaterial({
+            color: 0xffffff,
+            alphaMap: cloudTexture,
+            transparent: true,
+            depthWrite: false,
+            roughness: 0.9,
+            metalness: 0.0,
+          }),
+        ),
       );
       earth.add(earthClouds);
+      earth.add(makeAtmosphere(6.5 * 1.06, 0x5f9fe8, 3.2, 0.8));
 
-      moon = new Mesh(
-        new SphereGeometry(1.8, 32, 32),
-        new MeshStandardMaterial({
-          map: moonTexture,
-          roughness: 0.95,
-          metalness: 0.0,
-          bumpMap: moonBump,
-          bumpScale: 0.6,
-        }),
+      moon = track(
+        new Mesh(
+          new SphereGeometry(2.6, 32, 32),
+          new MeshStandardMaterial({ map: moonTexture, roughness: 0.95, metalness: 0.0 }),
+        ),
       );
 
-      const orbitPoints: Vector3[] = [];
-      const moonTilt = Math.PI / 10;
-      for (let i = 0; i <= 128; i++) {
-        const angle = (i / 128) * Math.PI * 2;
-        orbitPoints.push(
-          new Vector3(
-            jupiter.position.x + Math.cos(angle) * MOON_ORBIT_RADIUS,
-            jupiter.position.y + Math.sin(angle) * Math.sin(moonTilt) * MOON_ORBIT_RADIUS,
-            jupiter.position.z + Math.sin(angle) * Math.cos(moonTilt) * MOON_ORBIT_RADIUS,
-          ),
-        );
-      }
-      moonOrbitLine = new Line(
-        new BufferGeometry().setFromPoints(orbitPoints),
-        new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.07 }),
+      // A brilliant far star — the scene's bloom focal point.
+      beaconStar = track(
+        new Mesh(new SphereGeometry(8, 16, 16), new MeshBasicMaterial({ color: 0xffffff })),
       );
+      beaconStar.position.set(-170, 100, -760);
 
-      sceneGroup.add(jupiter, saturn, mars, earth, moon, moonOrbitLine);
+      sceneGroup.add(jupiter, saturn, mars, earth, moon, beaconStar);
 
-      // Derelict station
       station = createStation();
       sceneGroup.add(station);
 
-      // Warp pool
+      // ── Warp streak pool ────────────────────────────────────────────────
       warpPool = Array.from({ length: 3 }).map(() => {
-        const mesh = new Mesh(
-          new PlaneGeometry(28, 0.65),
-          new MeshBasicMaterial({
-            color: 0xe8f4ff,
-            transparent: true,
-            opacity: 0,
-            blending: AdditiveBlending,
-            depthWrite: false,
-          }),
+        const mesh = track(
+          new Mesh(
+            new PlaneGeometry(34, 0.6),
+            new MeshBasicMaterial({
+              color: 0xd8ecff,
+              transparent: true,
+              opacity: 0,
+              blending: AdditiveBlending,
+              depthWrite: false,
+            }),
+          ),
         );
         mesh.visible = false;
-        mesh.position.set(0, 0, -100);
+        mesh.position.set(0, 0, -120);
         sceneGroup!.add(mesh);
         return { mesh, state: "idle" as const, elapsed: 0, duration: 0.45 };
       });
 
-      // Comet
-      cometTailTex = makeCometTailTexture();
-      cometNucleus = new Mesh(
-        new SphereGeometry(1.0, 12, 12),
-        new MeshStandardMaterial({ color: 0xeef8ff, emissive: 0x88ccff, emissiveIntensity: 3.0 }),
+      // ── Comet ────────────────────────────────────────────────────────────
+      const cometTailTex = makeCometTailTexture();
+      textures.push(cometTailTex);
+      cometNucleus = track(
+        new Mesh(
+          new SphereGeometry(1.4, 12, 12),
+          new MeshStandardMaterial({ color: 0xeef8ff, emissive: 0x88ccff, emissiveIntensity: 3.0 }),
+        ),
       );
-      const cometTail = new Mesh(
-        new PlaneGeometry(28, 1.8),
-        new MeshBasicMaterial({
-          map: cometTailTex,
-          transparent: true,
-          opacity: 0.7,
-          blending: AdditiveBlending,
-          depthWrite: false,
-          side: DoubleSide,
-        }),
+      const cometTail = track(
+        new Mesh(
+          new PlaneGeometry(38, 2.4),
+          new MeshBasicMaterial({
+            map: cometTailTex,
+            transparent: true,
+            opacity: 0.7,
+            blending: AdditiveBlending,
+            depthWrite: false,
+            side: DoubleSide,
+          }),
+        ),
       );
-      cometTail.position.x = -14;
+      cometTail.position.x = -19;
       cometGroup = new Group();
       cometGroup.add(cometNucleus, cometTail);
       cometGroup.visible = false;
       sceneGroup.add(cometGroup);
 
-      // Supernova
-      supernovaMesh = new Mesh(
-        new SphereGeometry(1, 16, 16),
-        new MeshBasicMaterial({
-          color: 0xffeedd,
-          transparent: true,
-          opacity: 0,
-          blending: AdditiveBlending,
-          depthWrite: false,
-        }),
+      // ── Supernova ────────────────────────────────────────────────────────
+      supernovaMesh = track(
+        new Mesh(
+          new SphereGeometry(1, 16, 16),
+          new MeshBasicMaterial({
+            color: 0xffeedd,
+            transparent: true,
+            opacity: 0,
+            blending: AdditiveBlending,
+            depthWrite: false,
+          }),
+        ),
       );
       supernovaMesh.visible = false;
       sceneGroup.add(supernovaMesh);
 
-      // Shooting star
-      shootingStarMesh = new Mesh(
-        new PlaneGeometry(45, 0.25),
-        new MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: 0,
-          blending: AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      shootingStarMesh.visible = false;
-      sceneGroup.add(shootingStarMesh);
-
-      // Arrival overlay — parented to camera so it stays in front
-      arrivalOverlay = new Mesh(
-        new PlaneGeometry(200, 150),
-        new MeshBasicMaterial({
-          color: 0x000000,
-          transparent: true,
-          opacity: 1.0,
-          depthTest: false,
-        }),
-      );
-      arrivalOverlay.position.z = -1.5;
-      arrivalOverlay.renderOrder = 100;
-      ctx.camera.add(arrivalOverlay);
-
-      // Arrival warp streak pool — in ctx.scene (not sceneGroup, unaffected by zoom)
-      arrivalWarpMeshes = Array.from({ length: 40 }).map(() => {
-        const baseOpacity = rnd(0.4, 0.9);
-        const w = rnd(20, 60);
-        const mesh = new Mesh(
-          new PlaneGeometry(w, 0.18),
+      // ── Shooting star ────────────────────────────────────────────────────
+      shootingStarMesh = track(
+        new Mesh(
+          new PlaneGeometry(60, 0.3),
           new MeshBasicMaterial({
             color: 0xffffff,
             transparent: true,
-            opacity: baseOpacity,
+            opacity: 0,
             blending: AdditiveBlending,
             depthWrite: false,
           }),
-        );
-        mesh.position.set(rnd(-60, 60), rnd(-35, 35), rnd(-180, -40));
-        mesh.rotation.z = rnd(-0.15, 0.15);
-        mesh.userData.baseOpacity = baseOpacity;
-        ctx.scene.add(mesh);
-        return mesh;
-      });
-
-      // Stars start invisible during arrival warp phase
-      (deepStars.material as ShaderMaterial).uniforms.uOpacityScale.value = 0;
-      (shallowStars.material as ShaderMaterial).uniforms.uOpacityScale.value = 0;
-      (warmStars.material as ShaderMaterial).uniforms.uOpacityScale.value = 0;
-
+        ),
+      );
+      shootingStarMesh.visible = false;
+      sceneGroup.add(shootingStarMesh);
     },
 
     update(dt: number, frameState: FrameState) {
       if (!sceneCtx || !sceneGroup) return;
       time += dt;
       audio?.update(dt);
-
-      // ── Arrival sequence ────────────────────────────────────────────────────
-      if (arrivalPhase !== "done") {
-        arrivalElapsed += dt;
-
-        if (arrivalPhase === "warp") {
-          // 0–1.2s: black overlay + warp streaks, stars hidden
-          if (!arrivalSoundPlayed) {
-            arrivalSoundPlayed = true;
-            audio?.playArrivalBurst();
-          }
-          if (arrivalElapsed >= 1.2) {
-            arrivalPhase = "transition";
-            arrivalElapsed = 0;
-          }
-        } else if (arrivalPhase === "transition") {
-          // 1.2–2.4s: shrink warp streaks, stars fade in
-          const t = MathUtils.clamp(arrivalElapsed / 1.2, 0, 1);
-          arrivalWarpMeshes.forEach((m) => {
-            m.scale.x = 1 - t;
-            const baseOpacity =
-              typeof m.userData.baseOpacity === "number" ? m.userData.baseOpacity : 0.7;
-            (m.material as MeshBasicMaterial).opacity = (1 - t) * baseOpacity;
-          });
-          const starFade = t;
-          (deepStars!.material as ShaderMaterial).uniforms.uOpacityScale.value = starFade;
-          (shallowStars!.material as ShaderMaterial).uniforms.uOpacityScale.value = starFade;
-          (warmStars!.material as ShaderMaterial).uniforms.uOpacityScale.value = starFade;
-          if (arrivalElapsed >= 1.2) {
-            arrivalPhase = "zoom";
-            arrivalElapsed = 0;
-            // Hide and remove warp streaks
-            arrivalWarpMeshes.forEach((m) => {
-              (m.material as MeshBasicMaterial).opacity = 0;
-              m.visible = false;
-              sceneCtx!.scene.remove(m);
-            });
-          }
-        } else if (arrivalPhase === "zoom") {
-          // 2.4–4.0s: overlay fades, sceneGroup scales 1.4→1.0
-          const t = MathUtils.clamp(arrivalElapsed / 1.6, 0, 1);
-          const ease = 1 - Math.pow(1 - t, 3);
-          sceneGroup.scale.setScalar(MathUtils.lerp(1.4, 1.0, ease));
-          if (arrivalOverlay) {
-            (arrivalOverlay.material as MeshBasicMaterial).opacity = 1 - ease;
-          }
-          if (arrivalElapsed >= 1.6) {
-            arrivalPhase = "done";
-            sceneGroup.scale.setScalar(1.0);
-            if (arrivalOverlay) {
-              sceneCtx.camera.remove(arrivalOverlay);
-              arrivalOverlay.geometry.dispose();
-              (arrivalOverlay.material as MeshBasicMaterial).dispose();
-              arrivalOverlay = null;
-            }
-            // Dispose arrival warp meshes geometry/material
-            arrivalWarpMeshes.forEach((m) => {
-              m.geometry.dispose();
-              (m.material as MeshBasicMaterial).dispose();
-            });
-            arrivalWarpMeshes = [];
-          }
-        }
-        if (arrivalPhase !== "done") {
-          // Still in arrival — skip rest of update except star twinkle time
-          if (deepStars) (deepStars.material as ShaderMaterial).uniforms.uTime.value = time;
-          if (shallowStars) (shallowStars.material as ShaderMaterial).uniforms.uTime.value = time;
-          if (warmStars) (warmStars.material as ShaderMaterial).uniforms.uTime.value = time;
-          return;
-        }
+      if (frameState.headPose) {
+        audio?.setHeadDistance(frameState.headPose.z);
       }
 
-      // ── Stars ───────────────────────────────────────────────────────────────
-      if (deepStars) (deepStars.material as ShaderMaterial).uniforms.uTime.value = time;
-      if (shallowStars) (shallowStars.material as ShaderMaterial).uniforms.uTime.value = time;
-      if (warmStars) (warmStars.material as ShaderMaterial).uniforms.uTime.value = time;
+      // ── Presence → shutter state ────────────────────────────────────────
+      const status = frameState.trackerStatus;
+      const present =
+        status === "tracking"
+          ? (frameState.headPose?.z ?? 0) < WINDOW_CLOSE_LEAN_CM
+          : status === "error" || status === "permission-denied";
+
+      if (present) absentTimer = 0;
+      else absentTimer += dt;
+      if (bootHold > 0) bootHold -= dt;
+
+      const prevTarget = shutterTarget;
+      if (bootHold > 0) {
+        shutterTarget = 0;
+      } else if (present) {
+        shutterTarget = 1;
+      } else if (absentTimer > ABSENT_GRACE_SECONDS) {
+        shutterTarget = 0;
+      }
+      if (shutterTarget !== prevTarget && shutterProgress !== shutterTarget) {
+        audio?.playShutter(shutterTarget === 1);
+      }
+
+      if (shutterProgress < shutterTarget) {
+        shutterProgress = Math.min(shutterTarget, shutterProgress + dt / SHUTTER_OPEN_SECONDS);
+        applyShutterProgress();
+      } else if (shutterProgress > shutterTarget) {
+        shutterProgress = Math.max(shutterTarget, shutterProgress - dt / SHUTTER_CLOSE_SECONDS);
+        applyShutterProgress();
+      }
+      audio?.setWindowMix(easeInOutCubic(shutterProgress));
+
+      // Seam glow: gentle invitation pulse while closed, steady when open.
+      if (seamMaterial) {
+        seamMaterial.emissiveIntensity =
+          shutterProgress < 0.05 ? 0.9 + 0.5 * Math.sin(time * 1.4) : 1.2;
+      }
+
+      // Strip glow: steady with a soft breath, flash when a warp streak passes.
+      if (stripMaterial) {
+        const base =
+          stripFlashTimer > 0 ? MathUtils.lerp(2.8, 1.6, 1 - stripFlashTimer / 0.5) : 1.6;
+        if (stripFlashTimer > 0) stripFlashTimer = Math.max(0, stripFlashTimer - dt);
+        stripMaterial.emissiveIntensity = base + 0.18 * Math.sin(time * 0.9);
+      }
+
+      // ── Ambient motion ──────────────────────────────────────────────────
+      for (const pts of [deepStars, shallowStars, warmStars, dustMotes]) {
+        if (pts) (pts.material as ShaderMaterial).uniforms.uTime.value = time;
+      }
+      nebulaLayers.forEach((l) => {
+        (l.material as ShaderMaterial).uniforms.uTime.value += dt;
+      });
+
       if (deepStars) deepStars.rotation.z += dt * 0.003;
       if (shallowStars) shallowStars.rotation.z -= dt * 0.004;
+      if (dustMotes) {
+        dustMotes.rotation.z += dt * 0.0015;
+        dustMotes.position.x = Math.sin(time * 0.03) * 1.6;
+        dustMotes.position.y = Math.cos(time * 0.021) * 1.1;
+      }
 
-      // ── Planets ─────────────────────────────────────────────────────────────
       if (jupiter) jupiter.rotation.y += dt * 0.04;
       if (saturn) saturn.rotation.y += dt * 0.025;
       if (mars) mars.rotation.y += dt * 0.018;
       if (earth) earth.rotation.y += dt * 0.012;
       if (earthClouds) earthClouds.rotation.y += dt * 0.016;
+      if (station) station.rotation.y += dt * 0.03;
 
-      // ── Moon orbit ──────────────────────────────────────────────────────────
       if (moon && jupiter) {
-        moonOrbitAngle += (Math.PI * 2 / MOON_ORBIT_PERIOD) * dt;
+        moonOrbitAngle += ((Math.PI * 2) / MOON_ORBIT_PERIOD) * dt;
         const moonTilt = Math.PI / 10;
-        const mx = Math.cos(moonOrbitAngle) * MOON_ORBIT_RADIUS;
-        const mz = Math.sin(moonOrbitAngle) * Math.cos(moonTilt) * MOON_ORBIT_RADIUS;
-        const my = Math.sin(moonOrbitAngle) * Math.sin(moonTilt) * MOON_ORBIT_RADIUS;
         moon.position.set(
-          jupiter.position.x + mx,
-          jupiter.position.y + my,
-          jupiter.position.z + mz,
+          jupiter.position.x + Math.cos(moonOrbitAngle) * MOON_ORBIT_R,
+          jupiter.position.y + Math.sin(moonOrbitAngle) * Math.sin(moonTilt) * MOON_ORBIT_R,
+          jupiter.position.z + Math.sin(moonOrbitAngle) * Math.cos(moonTilt) * MOON_ORBIT_R,
         );
         moon.rotation.y += dt * 0.01;
       }
 
-      // ── Station rotation ─────────────────────────────────────────────────
-      if (station) station.rotation.y += dt * 0.03;
-
-      // ── Nebula breathing ────────────────────────────────────────────────────
-      nebulaLayers.forEach((layer, idx) => {
-        const mat = layer.material as MeshBasicMaterial;
-        const phase = idx * ((Math.PI * 2) / 9);
-        mat.opacity =
-          nebulaBaseOpacities[idx]! * (0.6 + 0.4 * (0.5 + 0.5 * Math.sin(time * 0.6 + phase)));
-        const dir = idx % 2 === 0 ? 1 : -1;
-        layer.rotation.z += dt * 0.004 * dir;
-        layer.position.x += dt * 0.4 * dir;
-        if (layer.position.x > 120) layer.position.x = -120;
-        else if (layer.position.x < -120) layer.position.x = 120;
-      });
-
-      // ── Portal ring pulse ────────────────────────────────────────────────
-      if (portalRing) {
-        const baseIntensity =
-          ringFlashTimer > 0 ? MathUtils.lerp(0.35, 0.15, 1 - ringFlashTimer / 0.5) : 0.15;
-        if (ringFlashTimer > 0) ringFlashTimer = Math.max(0, ringFlashTimer - dt);
-        (portalRing.material as MeshStandardMaterial).emissiveIntensity =
-          baseIntensity + 0.03 * Math.sin(time * 0.9);
-      }
-
-      if (!perfProbeActive) {
-        perfProbeActive = true;
-        beginPerfPhase("baseline", sceneCtx);
-        console.log("[space-perf] baseline sample started");
-      }
-      if (perfProbePhase !== "done") {
-        perfProbeElapsed += dt;
-        perfProbeDt += dt;
-        perfProbeFrames += 1;
-        if (perfProbeElapsed >= 2.5) {
-          const fps = averageFpsForProbe();
-          if (perfProbePhase === "baseline") {
-            perfProbeBaseline = fps;
-            console.log(`[space-perf] baseline fps: ${fps.toFixed(2)}`);
-            beginPerfPhase("bloomOff", sceneCtx);
-          } else if (perfProbePhase === "bloomOff") {
-            perfProbeBloomOff = fps;
-            console.log(`[space-perf] bloom-off fps: ${fps.toFixed(2)}`);
-            beginPerfPhase("starsOff", sceneCtx);
-          } else if (perfProbePhase === "starsOff") {
-            perfProbeStarsOff = fps;
-            console.log(`[space-perf] stars-off fps: ${fps.toFixed(2)}`);
-            beginPerfPhase("restore", sceneCtx);
-            const bloomGain = perfProbeBloomOff - perfProbeBaseline;
-            const starGain = perfProbeStarsOff - perfProbeBaseline;
-            const dominant = bloomGain > starGain ? "bloom" : "stars";
-            console.log(
-              `[space-perf] dominant cost appears to be ${dominant} ` +
-              `(bloom gain ${bloomGain.toFixed(2)} fps, stars gain ${starGain.toFixed(2)} fps)`,
-            );
-          } else if (perfProbePhase === "restore") {
-            perfProbePhase = "done";
-            console.log("[space-perf] sampling complete, visual settings restored");
-          }
-        }
-      }
-
-      // ── Warp pool ────────────────────────────────────────────────────────
+      // ── Warp streaks ────────────────────────────────────────────────────
       warpSpawnTimer += dt;
-      if (warpSpawnTimer >= warpNextSpawn) {
+      if (!reducedMotion && warpSpawnTimer >= warpNextSpawn) {
         const idle = warpPool.find((e) => e.state === "idle");
         if (idle) {
           idle.state = "animating";
           idle.elapsed = 0;
           idle.duration = rnd(0.3, 0.55);
           idle.mesh.visible = true;
-          idle.mesh.position.set(rnd(-80, 80), rnd(-45, 45), rnd(-160, -60));
+          idle.mesh.position.set(rnd(-80, 80), rnd(-50, 50), rnd(-180, -70));
           idle.mesh.rotation.z = rnd(-0.3, 0.3);
           (idle.mesh.material as MeshBasicMaterial).opacity = 0;
           idle.mesh.scale.set(1, 1, 1);
@@ -1081,18 +1048,17 @@ export const createSpaceWorld = (): SceneModule => {
         (entry.mesh.material as MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.92;
         entry.mesh.scale.x = MathUtils.lerp(1, 2.8, t);
         const prevZ = entry.mesh.position.z;
-        entry.mesh.position.z += dt * 190;
+        entry.mesh.position.z += dt * 230;
         const wp = new Vector3();
         entry.mesh.getWorldPosition(wp);
         warpPanner?.setPosition(wp.x * 0.05, wp.y * 0.05, wp.z * 0.05);
-        // Ring flash trigger when warp streak crosses ring plane
-        if (prevZ < -10 && entry.mesh.position.z >= -10 && ringFlashTimer <= 0) {
-          ringFlashTimer = 0.5;
+        if (prevZ < -12 && entry.mesh.position.z >= -12 && stripFlashTimer <= 0) {
+          stripFlashTimer = 0.5;
         }
         if (t >= 1) {
           entry.state = "idle";
           entry.mesh.visible = false;
-          entry.mesh.position.z = -100;
+          entry.mesh.position.z = -120;
           (entry.mesh.material as MeshBasicMaterial).opacity = 0;
         }
       });
@@ -1112,7 +1078,6 @@ export const createSpaceWorld = (): SceneModule => {
         if (cometNucleus) {
           (cometNucleus.material as MeshStandardMaterial).emissiveIntensity = 3.0 * fadeOpacity;
         }
-        // Update panner position using world position
         const tmp = new Vector3();
         cometGroup.getWorldPosition(tmp);
         cometPanner?.setPosition(tmp.x * 0.05, tmp.y * 0.05, tmp.z * 0.05);
@@ -1129,7 +1094,7 @@ export const createSpaceWorld = (): SceneModule => {
         supernovaNextAt = rnd(SUPERNOVA_INTERVAL_MIN, SUPERNOVA_INTERVAL_MAX);
         supernovaElapsed = 0;
         if (supernovaMesh) {
-          supernovaMesh.position.set(rnd(-150, 150), rnd(-100, 100), rnd(-280, -100));
+          supernovaMesh.position.set(rnd(-260, 260), rnd(-160, 160), rnd(-380, -160));
           supernovaMesh.visible = true;
           supernovaMesh.scale.setScalar(1);
           const tmp2 = new Vector3();
@@ -1148,7 +1113,7 @@ export const createSpaceWorld = (): SceneModule => {
             (supernovaMesh.material as MeshBasicMaterial).opacity = 0;
           }
         } else {
-          const scale = 1 + t * 25;
+          const scale = 1 + t * 30;
           const opacity = t < 0.15 ? t / 0.15 : (1 - t) * 0.65;
           if (supernovaMesh) {
             supernovaMesh.scale.setScalar(scale);
@@ -1157,7 +1122,7 @@ export const createSpaceWorld = (): SceneModule => {
         }
       }
 
-      // ── Shooting star (head stillness) ─────────────────────────────────
+      // ── Shooting star (reward for holding still) ─────────────────────────
       const head = frameState.headPose;
       if (head) {
         const moved = Math.abs(head.x - prevHeadX) > 2 || Math.abs(head.y - prevHeadY) > 2;
@@ -1172,7 +1137,7 @@ export const createSpaceWorld = (): SceneModule => {
             shootingStarElapsed = 0;
             headStillTimer = 0;
             if (shootingStarMesh) {
-              shootingStarMesh.position.set(rnd(-40, 0), rnd(10, 25), -95);
+              shootingStarMesh.position.set(rnd(-80, 0), rnd(20, 48), -130);
               shootingStarMesh.rotation.z = rnd(-0.4, 0.1);
               shootingStarMesh.visible = true;
               const sp = new Vector3();
@@ -1186,8 +1151,8 @@ export const createSpaceWorld = (): SceneModule => {
       if (shootingStarActive && shootingStarMesh) {
         shootingStarElapsed += dt;
         const t = MathUtils.clamp(shootingStarElapsed / 0.65, 0, 1);
-        shootingStarMesh.position.x += 80 * dt / 0.65;
-        shootingStarMesh.position.y -= 20 * dt / 0.65;
+        shootingStarMesh.position.x += (140 * dt) / 0.65;
+        shootingStarMesh.position.y -= (35 * dt) / 0.65;
         (shootingStarMesh.material as MeshBasicMaterial).opacity = Math.sin(t * Math.PI) * 0.9;
         const sp = new Vector3();
         shootingStarMesh.getWorldPosition(sp);
@@ -1200,157 +1165,64 @@ export const createSpaceWorld = (): SceneModule => {
       }
     },
 
-    resize(_size: ViewportSize) {
-      updatePortalFrameRing();
+    resize(size: ViewportSize) {
+      rebuildWindow(size.width / CSS_PX_PER_CM, size.height / CSS_PX_PER_CM);
     },
 
     dispose() {
       if (!sceneCtx) return;
 
-      // Arrival overlay
-      if (arrivalOverlay) {
-        sceneCtx.camera.remove(arrivalOverlay);
-        arrivalOverlay.geometry.dispose();
-        (arrivalOverlay.material as MeshBasicMaterial).dispose();
-        arrivalOverlay = null;
-      }
-
-      // Arrival warp meshes
-      arrivalWarpMeshes.forEach((m) => {
-        sceneCtx!.scene.remove(m);
-        m.geometry.dispose();
-        (m.material as MeshBasicMaterial).dispose();
-      });
-      arrivalWarpMeshes = [];
-
-      // Points
-      disposePoints(deepStars);
-      disposePoints(shallowStars);
-      disposePoints(warmStars);
-      deepStars = null;
-      shallowStars = null;
-      warmStars = null;
-
-      // Nebula
-      nebulaLayers.forEach((l) => {
-        l.geometry.dispose();
-        (l.material as MeshBasicMaterial).dispose();
-        sceneGroup?.remove(l);
-      });
-      nebulaTextures.forEach((t) => t.dispose());
-      nebulaLayers = [];
-      nebulaTextures = [];
-      nebulaBaseOpacities = [];
-
-      // NASA textures
-      nasaTextures.forEach((t) => t.dispose());
-      nasaTextures = [];
-
-      // Warp pool
-      warpPool.forEach((e) => {
-        e.mesh.geometry.dispose();
-        (e.mesh.material as MeshBasicMaterial).dispose();
-        sceneGroup?.remove(e.mesh);
-      });
-      warpPool = [];
-
-      // Scene meshes
-      if (portalRing) {
-        portalRing.geometry.dispose();
-        (portalRing.material as MeshStandardMaterial).dispose();
-        sceneCtx.camera.remove(portalRing);
-        portalRing = null;
+      if (windowGroup) {
+        sceneCtx.scene.remove(windowGroup);
+        windowGeometries.forEach((g) => g.dispose());
+        windowMaterials.forEach((m) => m.dispose());
+        windowGeometries.length = 0;
+        windowMaterials.length = 0;
+        windowGroup = null;
+        shutterTop = null;
+        shutterBottom = null;
+        seamMaterial = null;
+        stripMaterial = null;
       }
       if (skybox) {
-        skybox.geometry.dispose();
-        (skybox.material as MeshBasicMaterial).dispose();
         sceneCtx.scene.remove(skybox);
         skybox = null;
       }
-      if (jupiter) {
-        jupiter.geometry.dispose();
-        (jupiter.material as MeshStandardMaterial).dispose();
-        sceneGroup?.remove(jupiter);
-        jupiter = null;
+      if (ambient) {
+        sceneCtx.scene.remove(ambient);
+        ambient = null;
       }
-      if (saturnRing) {
-        saturnRing.geometry.dispose();
-        (saturnRing.material as MeshBasicMaterial).dispose();
-        saturn?.remove(saturnRing);
-        saturnRing = null;
-      }
-      if (saturn) {
-        saturn.geometry.dispose();
-        (saturn.material as MeshStandardMaterial).dispose();
-        sceneGroup?.remove(saturn);
-        saturn = null;
-      }
-      if (mars) {
-        mars.geometry.dispose();
-        (mars.material as MeshStandardMaterial).dispose();
-        sceneGroup?.remove(mars);
-        mars = null;
-      }
-      if (earthClouds) {
-        earthClouds.geometry.dispose();
-        (earthClouds.material as MeshStandardMaterial).dispose();
-        earth?.remove(earthClouds);
-        earthClouds = null;
-      }
-      if (earth) {
-        earth.geometry.dispose();
-        (earth.material as MeshStandardMaterial).dispose();
-        sceneGroup?.remove(earth);
-        earth = null;
-      }
-      if (moon) {
-        moon.geometry.dispose();
-        (moon.material as MeshStandardMaterial).dispose();
-        sceneGroup?.remove(moon);
-        moon = null;
-      }
-      if (moonOrbitLine) {
-        moonOrbitLine.geometry.dispose();
-        (moonOrbitLine.material as LineBasicMaterial).dispose();
-        sceneGroup?.remove(moonOrbitLine);
-        moonOrbitLine = null;
-      }
-
-      disposeGroup(station);
-      station = null;
-
-      if (cometGroup) {
-        disposeGroup(cometGroup);
-        cometGroup = null;
-        cometNucleus = null;
-      }
-      if (cometTailTex) { cometTailTex.dispose(); cometTailTex = null; }
-
-      if (supernovaMesh) {
-        supernovaMesh.geometry.dispose();
-        (supernovaMesh.material as MeshBasicMaterial).dispose();
-        sceneGroup?.remove(supernovaMesh);
-        supernovaMesh = null;
-      }
-      if (shootingStarMesh) {
-        shootingStarMesh.geometry.dispose();
-        (shootingStarMesh.material as MeshBasicMaterial).dispose();
-        sceneGroup?.remove(shootingStarMesh);
-        shootingStarMesh = null;
-      }
-
-      // Lights
-      if (ambient) { sceneCtx.scene.remove(ambient); ambient = null; }
-      if (directional) { sceneGroup?.remove(directional); directional = null; }
-      if (jupiterRim) { sceneGroup?.remove(jupiterRim); jupiterRim = null; }
-
-      // Remove sceneGroup
       if (sceneGroup) {
         sceneCtx.scene.remove(sceneGroup);
         sceneGroup = null;
       }
 
-      // Audio
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      textures.forEach((t) => t.dispose());
+      geometries.length = 0;
+      materials.length = 0;
+      textures.length = 0;
+
+      deepStars = null;
+      shallowStars = null;
+      warmStars = null;
+      dustMotes = null;
+      nebulaLayers = [];
+      jupiter = null;
+      saturn = null;
+      mars = null;
+      earth = null;
+      earthClouds = null;
+      moon = null;
+      beaconStar = null;
+      station = null;
+      warpPool = [];
+      cometGroup = null;
+      cometNucleus = null;
+      supernovaMesh = null;
+      shootingStarMesh = null;
+
       cometPanner?.dispose();
       supernovaPanner?.dispose();
       shootingPanner?.dispose();

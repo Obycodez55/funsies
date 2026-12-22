@@ -38,3 +38,39 @@ canvas {
   font-size: 12px;
   line-height: 1.45;
 }
+
+.hud-toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  z-index: 20;
+  max-width: min(82vw, 480px);
+  padding: 11px 20px;
+  border: 1px solid rgba(120, 170, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(6, 11, 22, 0.72);
+  backdrop-filter: blur(10px);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  color: #dce8ff;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(8px);
+  transition:
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.hud-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-toast,
+  .hud-toast.visible {
+    transform: translateX(-50%);
+    transition: opacity 200ms ease;
+  }
+}

@@ -14,7 +14,12 @@ export interface EventPanner {
 interface SpaceAudioController extends AudioController {
   resumeOnInteraction(): void;
   createEventPanner(): EventPanner;
-  playArrivalBurst(): void;
+  /** Mechanical shutter servo + thunk. */
+  playShutter(open: boolean): void;
+  /** 0 = shutters closed (ambience muffled to a murmur), 1 = fully open. */
+  setWindowMix(mix: number): void;
+  /** Feed the tracked head distance (cm); leaning in brings up a low rumble. */
+  setHeadDistance(zCm: number): void;
 }
 
 const createAudioContext = (): AudioContext | null => {
@@ -31,21 +36,25 @@ const nullEventPanner: EventPanner = {
   dispose() {},
 };
 
+/** Looping white-noise buffer shared by the ambient bed and event whooshes. */
+const createNoiseBuffer = (context: AudioContext): AudioBuffer => {
+  const length = context.sampleRate * 2;
+  const buffer = context.createBuffer(1, length, context.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  return buffer;
+};
+
+/**
+ * Deep-space ambience, fully procedural per the spec: a sub-bass drone with a
+ * slow binaural beat, a filtered-noise "air" bed that drifts, a whisper of
+ * high starlight hiss — and a low rumble that swells as the head leans in.
+ * No music, no media files. Silence is part of the feel.
+ */
 export const createSpaceAudio = (): SpaceAudioController => {
   const context = createAudioContext();
-  const ambientTrack = new Audio("/audio/ambient.m4a");
-  ambientTrack.loop = true;
-  ambientTrack.preload = "auto";
-  ambientTrack.crossOrigin = "anonymous";
-  ambientTrack.volume = 0.42;
-  const nasaJupiterTrack = new Audio("/audio/nasa-jupiter-voyager.mp3");
-  nasaJupiterTrack.loop = true;
-  nasaJupiterTrack.preload = "auto";
-  nasaJupiterTrack.crossOrigin = "anonymous";
-  const nasaSaturnTrack = new Audio("/audio/nasa-saturn-radio.mp3");
-  nasaSaturnTrack.loop = true;
-  nasaSaturnTrack.preload = "auto";
-  nasaSaturnTrack.crossOrigin = "anonymous";
 
   if (!context) {
     return {
@@ -53,79 +62,103 @@ export const createSpaceAudio = (): SpaceAudioController => {
       update() {},
       dispose() {},
       createEventPanner: () => nullEventPanner,
-      playArrivalBurst() {},
+      playShutter() {},
+      setWindowMix() {},
+      setHeadDistance() {},
     };
   }
+
+  const noiseBuffer = createNoiseBuffer(context);
 
   const masterGain = context.createGain();
   masterGain.gain.value = 0.0;
   masterGain.connect(context.destination);
-  const ambientSource = context.createMediaElementSource(ambientTrack);
-  const ambientGain = context.createGain();
-  ambientGain.gain.value = 1.0;
-  ambientSource.connect(ambientGain);
-  ambientGain.connect(masterGain);
-  const nasaJupiterSource = context.createMediaElementSource(nasaJupiterTrack);
-  const nasaJupiterGain = context.createGain();
-  nasaJupiterGain.gain.value = 0;
-  nasaJupiterSource.connect(nasaJupiterGain);
-  nasaJupiterGain.connect(masterGain);
-  const nasaSaturnSource = context.createMediaElementSource(nasaSaturnTrack);
-  const nasaSaturnGain = context.createGain();
-  nasaSaturnGain.gain.value = 0;
-  nasaSaturnSource.connect(nasaSaturnGain);
-  nasaSaturnGain.connect(masterGain);
 
-  // Layer 1: soft warmth (light, not cinematic sub-rumble)
-  const subOsc = context.createOscillator();
-  subOsc.type = "sine";
-  subOsc.frequency.value = 72;
-  const subGain = context.createGain();
-  subGain.gain.value = 0.02;
-  subOsc.connect(subGain);
-  subGain.connect(masterGain);
+  // ── Drone: two barely-detuned sines beating at ~0.35 Hz, one quiet octave ──
+  const droneFilter = context.createBiquadFilter();
+  droneFilter.type = "lowpass";
+  droneFilter.frequency.value = 170;
+  droneFilter.Q.value = 0.7;
+  const droneGain = context.createGain();
+  droneGain.gain.value = 0.16;
+  droneFilter.connect(droneGain);
+  droneGain.connect(masterGain);
 
-  // Layer 2: friendly “root” — triangle reads softer than sine here
-  const midOsc = context.createOscillator();
-  midOsc.type = "triangle";
-  midOsc.frequency.value = 220;
-  const midGain = context.createGain();
-  midGain.gain.value = 0.028;
-  midOsc.connect(midGain);
-  midGain.connect(masterGain);
+  const droneOscA = context.createOscillator();
+  droneOscA.type = "sine";
+  droneOscA.frequency.value = 55;
+  const droneOscB = context.createOscillator();
+  droneOscB.type = "sine";
+  droneOscB.frequency.value = 55.35;
+  const droneOscC = context.createOscillator();
+  droneOscC.type = "sine";
+  droneOscC.frequency.value = 110.2;
+  const droneOscCGain = context.createGain();
+  droneOscCGain.gain.value = 0.25;
+  droneOscA.connect(droneFilter);
+  droneOscB.connect(droneFilter);
+  droneOscC.connect(droneOscCGain);
+  droneOscCGain.connect(droneFilter);
 
-  // Layer 2b: perfect fifth for airy major color (very quiet)
-  const fifthOsc = context.createOscillator();
-  fifthOsc.type = "sine";
-  fifthOsc.frequency.value = 330;
-  const fifthGain = context.createGain();
-  fifthGain.gain.value = 0.01;
-  fifthOsc.connect(fifthGain);
-  fifthGain.connect(masterGain);
+  // ── Air: looping noise through a slowly wandering bandpass ─────────────────
+  const airSource = context.createBufferSource();
+  airSource.buffer = noiseBuffer;
+  airSource.loop = true;
+  const airFilter = context.createBiquadFilter();
+  airFilter.type = "bandpass";
+  airFilter.frequency.value = 320;
+  airFilter.Q.value = 0.6;
+  const airGain = context.createGain();
+  airGain.gain.value = 0.03;
+  airSource.connect(airFilter);
+  airFilter.connect(airGain);
+  airGain.connect(masterGain);
 
-  // Layer 3: wide sparkly band (lower Q = less “horror whistle”)
-  const shimOsc = context.createOscillator();
-  shimOsc.type = "triangle";
-  shimOsc.frequency.value = 1400;
-  const shimGain = context.createGain();
-  shimGain.gain.value = 0.014;
-  const shimFilter = context.createBiquadFilter();
-  shimFilter.type = "bandpass";
-  shimFilter.frequency.value = 1200;
-  shimFilter.Q.value = 4.5;
-  shimOsc.connect(shimFilter);
-  shimFilter.connect(shimGain);
-  shimGain.connect(masterGain);
+  // ── Starlight hiss: near-threshold high shelf of the same noise ────────────
+  const hissSource = context.createBufferSource();
+  hissSource.buffer = noiseBuffer;
+  hissSource.loop = true;
+  hissSource.playbackRate.value = 1.31;
+  const hissFilter = context.createBiquadFilter();
+  hissFilter.type = "highpass";
+  hissFilter.frequency.value = 6200;
+  const hissGain = context.createGain();
+  hissGain.gain.value = 0.005;
+  hissSource.connect(hissFilter);
+  hissFilter.connect(hissGain);
+  hissGain.connect(masterGain);
+
+  // ── Lean-in rumble: sub sine + low-passed noise, driven by head distance ───
+  const rumbleOsc = context.createOscillator();
+  rumbleOsc.type = "sine";
+  rumbleOsc.frequency.value = 34;
+  const rumbleOscGain = context.createGain();
+  rumbleOscGain.gain.value = 0;
+  rumbleOsc.connect(rumbleOscGain);
+  rumbleOscGain.connect(masterGain);
+
+  const rumbleNoise = context.createBufferSource();
+  rumbleNoise.buffer = noiseBuffer;
+  rumbleNoise.loop = true;
+  rumbleNoise.playbackRate.value = 0.5;
+  const rumbleNoiseFilter = context.createBiquadFilter();
+  rumbleNoiseFilter.type = "lowpass";
+  rumbleNoiseFilter.frequency.value = 90;
+  const rumbleNoiseGain = context.createGain();
+  rumbleNoiseGain.gain.value = 0;
+  rumbleNoise.connect(rumbleNoiseFilter);
+  rumbleNoiseFilter.connect(rumbleNoiseGain);
+  rumbleNoiseGain.connect(masterGain);
 
   let disposed = false;
   let phase = 0;
   let listenersAttached = false;
   let started = false;
-  let oscillatorsStarted = false;
-  let ambientStarted = false;
-  let nasaStarted = false;
+  let sourcesStarted = false;
+  let proximity = 0; // 0 = at/beyond neutral distance, 1 = leaning right in
+  let windowMix = 0; // ambience starts muffled behind closed shutters
 
-  const MASTER_TARGET = 0.34;
+  const MASTER_TARGET = 0.5;
   const eventTypes: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
 
   const startMaster = (): void => {
@@ -134,35 +167,22 @@ export const createSpaceAudio = (): SpaceAudioController => {
     }
     started = true;
     const now = context.currentTime;
-    if (!oscillatorsStarted) {
-      oscillatorsStarted = true;
-      subOsc.start(now);
-      midOsc.start(now);
-      fifthOsc.start(now);
-      shimOsc.start(now);
-    }
-    if (!ambientStarted) {
-      ambientStarted = true;
-      void ambientTrack.play().catch(() => {});
-    }
-    if (!nasaStarted) {
-      nasaStarted = true;
-      void nasaJupiterTrack.play().then(() => {
-        const t = context.currentTime;
-        nasaJupiterGain.gain.cancelScheduledValues(t);
-        nasaJupiterGain.gain.setValueAtTime(0, t);
-        nasaJupiterGain.gain.linearRampToValueAtTime(0.28, t + 4);
-      }).catch(() => {});
-      void nasaSaturnTrack.play().then(() => {
-        const t = context.currentTime;
-        nasaSaturnGain.gain.cancelScheduledValues(t);
-        nasaSaturnGain.gain.setValueAtTime(0, t);
-        nasaSaturnGain.gain.linearRampToValueAtTime(0.12, t + 6);
-      }).catch(() => {});
+    if (!sourcesStarted) {
+      sourcesStarted = true;
+      droneOscA.start(now);
+      droneOscB.start(now);
+      droneOscC.start(now);
+      rumbleOsc.start(now);
+      airSource.start(now);
+      hissSource.start(now, Math.random());
+      rumbleNoise.start(now);
     }
     masterGain.gain.cancelScheduledValues(now);
     masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-    masterGain.gain.linearRampToValueAtTime(MASTER_TARGET, now + 0.65);
+    masterGain.gain.linearRampToValueAtTime(
+      MASTER_TARGET * (0.12 + 0.88 * windowMix),
+      now + 2.5,
+    );
   };
 
   const clearInteractionListeners = (): void => {
@@ -202,19 +222,83 @@ export const createSpaceAudio = (): SpaceAudioController => {
       }
     },
 
+    setHeadDistance(zCm: number) {
+      // Rumble ramps in below ~48cm, full at ~30cm.
+      proximity = Math.min(Math.max((48 - zCm) / 18, 0), 1);
+    },
+
+    setWindowMix(mix: number) {
+      windowMix = Math.min(Math.max(mix, 0), 1);
+    },
+
+    playShutter(open: boolean) {
+      if (disposed || context.state !== "running") return;
+      const now = context.currentTime;
+      const duration = open ? 1.5 : 1.0;
+
+      // Servo: bandpassed noise sweeping with the plate travel.
+      const src = context.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = context.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.value = 1.4;
+      filter.frequency.setValueAtTime(open ? 170 : 720, now);
+      filter.frequency.exponentialRampToValueAtTime(open ? 760 : 150, now + duration);
+      const g = context.createGain();
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(0.085, now + duration * 0.2);
+      g.gain.linearRampToValueAtTime(0.05, now + duration * 0.8);
+      g.gain.linearRampToValueAtTime(0, now + duration);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(masterGain);
+      src.start(now);
+      src.stop(now + duration + 0.05);
+
+      // End thunk: soft sub impact as the plates seat.
+      const thunkAt = now + duration - 0.08;
+      const osc = context.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(52, thunkAt);
+      osc.frequency.exponentialRampToValueAtTime(34, thunkAt + 0.22);
+      const og = context.createGain();
+      og.gain.setValueAtTime(0, thunkAt);
+      og.gain.linearRampToValueAtTime(open ? 0.14 : 0.18, thunkAt + 0.02);
+      og.gain.linearRampToValueAtTime(0, thunkAt + 0.26);
+      osc.connect(og);
+      og.connect(masterGain);
+      osc.start(thunkAt);
+      osc.stop(thunkAt + 0.3);
+    },
+
     update(dt: number) {
       if (disposed || context.state !== "running") return;
       phase += dt;
       const now = context.currentTime;
-      // Light “bounce” on the root — a bit quicker than the old slow swell
-      const breath = 0.02 + 0.012 * Math.sin(phase * 0.32 * Math.PI * 2);
-      midGain.gain.setTargetAtTime(breath, now, 0.35);
-      // Gentle shimmer on the fifth
-      const fifthBreath = 0.006 + 0.005 * Math.sin(phase * 0.41 * Math.PI * 2 + 1.1);
-      fifthGain.gain.setTargetAtTime(fifthBreath, now, 0.45);
-      // Sparkly filter motion (carrier + filter peak wander)
-      shimOsc.frequency.setTargetAtTime(1320 + 120 * Math.sin(phase * 2.9), now, 0.18);
-      shimFilter.frequency.setTargetAtTime(1050 + 220 * Math.sin(phase * 2.1 + 0.4), now, 0.25);
+
+      // Closed shutters muffle the ambience to a murmur.
+      if (started) {
+        masterGain.gain.setTargetAtTime(
+          MASTER_TARGET * (0.12 + 0.88 * windowMix),
+          now,
+          0.35,
+        );
+      }
+
+      // Slow spectral drift on the air bed — never settles, never repeats.
+      airFilter.frequency.setTargetAtTime(320 + 90 * Math.sin(phase * 0.11), now, 0.6);
+      airGain.gain.setTargetAtTime(0.026 + 0.01 * Math.sin(phase * 0.07 + 1.7), now, 0.8);
+
+      // The drone filter breathes over ~40s.
+      droneFilter.frequency.setTargetAtTime(160 + 40 * Math.sin(phase * 0.16), now, 0.9);
+
+      // Starlight hiss fades in and out over minutes.
+      hissGain.gain.setTargetAtTime(0.004 + 0.003 * Math.sin(phase * 0.023), now, 1.2);
+
+      // Lean-in rumble follows proximity smoothly.
+      const eased = proximity * proximity;
+      rumbleOscGain.gain.setTargetAtTime(eased * 0.2, now, 0.3);
+      rumbleNoiseGain.gain.setTargetAtTime(eased * 0.12, now, 0.3);
     },
 
     createEventPanner(): EventPanner {
@@ -232,6 +316,53 @@ export const createSpaceAudio = (): SpaceAudioController => {
 
       let pannerDisposed = false;
 
+      const noiseWhoosh = (
+        startFreq: number,
+        endFreq: number,
+        duration: number,
+        peakGain: number,
+        filterType: BiquadFilterType = "bandpass",
+      ): void => {
+        const now = context.currentTime;
+        const src = context.createBufferSource();
+        src.buffer = noiseBuffer;
+        const filter = context.createBiquadFilter();
+        filter.type = filterType;
+        filter.Q.value = 1.1;
+        filter.frequency.setValueAtTime(startFreq, now);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(endFreq, 1), now + duration);
+        const g = context.createGain();
+        g.gain.setValueAtTime(0, now);
+        g.gain.linearRampToValueAtTime(peakGain, now + duration * 0.3);
+        g.gain.linearRampToValueAtTime(0, now + duration);
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(panner);
+        src.start(now);
+        src.stop(now + duration + 0.05);
+      };
+
+      const sineSweep = (
+        startFreq: number,
+        endFreq: number,
+        duration: number,
+        peakGain: number,
+      ): void => {
+        const now = context.currentTime;
+        const osc = context.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(startFreq, now);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(endFreq, 1), now + duration);
+        const g = context.createGain();
+        g.gain.setValueAtTime(0, now);
+        g.gain.linearRampToValueAtTime(peakGain, now + duration * 0.25);
+        g.gain.linearRampToValueAtTime(0, now + duration);
+        osc.connect(g);
+        g.connect(panner);
+        osc.start(now);
+        osc.stop(now + duration + 0.05);
+      };
+
       return {
         setPosition(x: number, y: number, z: number) {
           if (pannerDisposed) return;
@@ -241,48 +372,21 @@ export const createSpaceAudio = (): SpaceAudioController => {
         },
         playBurst(type: EventSoundType) {
           if (pannerDisposed || context.state !== "running") return;
-          const now = context.currentTime;
-          const osc = context.createOscillator();
-          const burstGain = context.createGain();
-          osc.connect(burstGain);
-          burstGain.connect(panner);
-
           if (type === "comet") {
-            osc.type = "triangle";
-            osc.frequency.setValueAtTime(520, now);
-            osc.frequency.exponentialRampToValueAtTime(260, now + 0.32);
-            burstGain.gain.setValueAtTime(0, now);
-            burstGain.gain.linearRampToValueAtTime(0.065, now + 0.07);
-            burstGain.gain.linearRampToValueAtTime(0, now + 0.4);
-            osc.start(now);
-            osc.stop(now + 0.44);
+            // Airy pass-by: falling noise whoosh over a faint low tone.
+            noiseWhoosh(1200, 280, 1.1, 0.05);
+            sineSweep(180, 120, 1.1, 0.02);
           } else if (type === "supernova") {
-            osc.type = "triangle";
-            osc.frequency.setValueAtTime(200, now);
-            osc.frequency.exponentialRampToValueAtTime(720, now + 0.28);
-            burstGain.gain.setValueAtTime(0, now);
-            burstGain.gain.linearRampToValueAtTime(0.09, now + 0.1);
-            burstGain.gain.linearRampToValueAtTime(0, now + 0.48);
-            osc.start(now);
-            osc.stop(now + 0.52);
+            // Distant detonation: sub drop + soft low noise bloom.
+            sineSweep(90, 42, 1.6, 0.11);
+            noiseWhoosh(320, 80, 1.4, 0.06, "lowpass");
           } else if (type === "shootingStar") {
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(880, now);
-            osc.frequency.exponentialRampToValueAtTime(2200, now + 0.1);
-            burstGain.gain.setValueAtTime(0, now);
-            burstGain.gain.linearRampToValueAtTime(0.055, now + 0.035);
-            burstGain.gain.linearRampToValueAtTime(0, now + 0.16);
-            osc.start(now);
-            osc.stop(now + 0.2);
+            // Quick bright streak.
+            sineSweep(1900, 900, 0.3, 0.028);
+            noiseWhoosh(5200, 2400, 0.28, 0.02, "highpass");
           } else {
-            osc.type = "triangle";
-            osc.frequency.setValueAtTime(640, now);
-            osc.frequency.exponentialRampToValueAtTime(360, now + 0.18);
-            burstGain.gain.setValueAtTime(0, now);
-            burstGain.gain.linearRampToValueAtTime(0.06, now + 0.04);
-            burstGain.gain.linearRampToValueAtTime(0, now + 0.22);
-            osc.start(now);
-            osc.stop(now + 0.26);
+            // Warp streak: fast rising-then-gone whoosh.
+            noiseWhoosh(420, 2100, 0.35, 0.035);
           }
         },
         dispose() {
@@ -294,59 +398,43 @@ export const createSpaceAudio = (): SpaceAudioController => {
       };
     },
 
-    playArrivalBurst() {
-      if (disposed || context.state !== "running") return;
-      const now = context.currentTime;
-      const osc = context.createOscillator();
-      const g = context.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(260, now);
-      osc.frequency.exponentialRampToValueAtTime(780, now + 0.24);
-      g.gain.setValueAtTime(0, now);
-      g.gain.linearRampToValueAtTime(0.12, now + 0.05);
-      g.gain.linearRampToValueAtTime(0, now + 0.42);
-      osc.connect(g);
-      g.connect(masterGain);
-      osc.start(now);
-      osc.stop(now + 0.46);
-    },
-
     dispose() {
       if (disposed) return;
       disposed = true;
       eventTypes.forEach((type) => window.removeEventListener(type, resume));
-      ambientTrack.pause();
-      ambientTrack.currentTime = 0;
-      nasaJupiterTrack.pause();
-      nasaJupiterTrack.src = "";
-      nasaSaturnTrack.pause();
-      nasaSaturnTrack.src = "";
       const now = context.currentTime;
       masterGain.gain.cancelScheduledValues(now);
       masterGain.gain.linearRampToValueAtTime(0.0, now + 0.2);
-      if (oscillatorsStarted) {
-        subOsc.stop(now + 0.25);
-        midOsc.stop(now + 0.25);
-        fifthOsc.stop(now + 0.25);
-        shimOsc.stop(now + 0.25);
+      if (sourcesStarted) {
+        droneOscA.stop(now + 0.25);
+        droneOscB.stop(now + 0.25);
+        droneOscC.stop(now + 0.25);
+        rumbleOsc.stop(now + 0.25);
+        airSource.stop(now + 0.25);
+        hissSource.stop(now + 0.25);
+        rumbleNoise.stop(now + 0.25);
       }
-      subOsc.disconnect();
-      midOsc.disconnect();
-      fifthOsc.disconnect();
-      shimOsc.disconnect();
-      subGain.disconnect();
-      midGain.disconnect();
-      fifthGain.disconnect();
-      shimGain.disconnect();
-      shimFilter.disconnect();
-      ambientGain.disconnect();
-      ambientSource.disconnect();
-      nasaJupiterGain.disconnect();
-      nasaJupiterSource.disconnect();
-      nasaSaturnGain.disconnect();
-      nasaSaturnSource.disconnect();
-      masterGain.disconnect();
-      void context.close();
+      window.setTimeout(() => {
+        droneOscA.disconnect();
+        droneOscB.disconnect();
+        droneOscC.disconnect();
+        droneOscCGain.disconnect();
+        droneFilter.disconnect();
+        droneGain.disconnect();
+        airSource.disconnect();
+        airFilter.disconnect();
+        airGain.disconnect();
+        hissSource.disconnect();
+        hissFilter.disconnect();
+        hissGain.disconnect();
+        rumbleOsc.disconnect();
+        rumbleOscGain.disconnect();
+        rumbleNoise.disconnect();
+        rumbleNoiseFilter.disconnect();
+        rumbleNoiseGain.disconnect();
+        masterGain.disconnect();
+        void context.close();
+      }, 300);
     },
   };
 };

@@ -1,93 +1,105 @@
-import { PerspectiveCamera, Vector3 } from "three";
+import type { PerspectiveCamera } from "three";
 import {
-  HEAD_DEADZONE_X,
-  HEAD_DEADZONE_Y,
-  HEAD_DEADZONE_Z,
+  CSS_PX_PER_CM,
   DEFAULT_HEAD_Z_CM,
-  HEAD_X_RANGE,
-  HEAD_Y_RANGE,
   MAX_HEAD_Z_CM,
   MIN_HEAD_Z_CM,
+  PARALLAX_GAIN,
+  VIEW_SCALE_FAR,
+  VIEW_SCALE_NEAR,
+  VIEW_SCALE_NEUTRAL,
 } from "../shared/constants";
 import { clamp } from "../shared/math";
-import type { HeadPose, ScreenDimensionsCm } from "../shared/types";
-
-interface MotionTuning {
-  invertX: boolean;
-  invertY: boolean;
-  invertZ: boolean;
-  sensitivityX: number;
-  sensitivityY: number;
-  sensitivityZ: number;
-}
-
-const applyDeadzone = (value: number, deadzone: number): number => {
-  if (Math.abs(value) <= deadzone) return 0;
-  return value > 0 ? value - deadzone : value + deadzone;
-};
+import type { HeadPose, ScreenDimensionsCm, ViewportSize } from "../shared/types";
 
 /**
- * Applies head-tracking to the camera.
+ * The window illusion: the browser viewport shows a virtual window into the
+ * scene. World convention — 1 unit = 1 cm, the window sits in the z=0 plane
+ * centred on the origin, and the scene lives behind it (z < 0).
  *
- * The orbit controller owns camera.position (world locomotion).
- * This function adds a small head-offset ON TOP of the orbit position,
- * expressed in camera-local space so it works correctly from any orbit angle.
- * It also computes and sets the off-axis projection frustum every frame.
- *
- * @param orbitPosition  The base world position set by the orbit controller.
- *                       Captured BEFORE calling this function.
- * @param orbitTarget    The point the orbit is looking at. Used to re-orient
- *                       the camera correctly after the small head offset.
+ * The virtual window is WINDOW_SCALE× the physical screen (an observation-deck
+ * pane, not a peephole), and lateral head movement is exaggerated slightly by
+ * PARALLAX_GAIN. Every frame the camera is placed at the (scaled) head
+ * position and the frustum is skewed so the near plane maps exactly onto the
+ * window rectangle (generalized/off-axis perspective, Kooima). Position and
+ * frustum together produce true motion parallax; either alone breaks it.
  */
-export const updateCamera = (
-  camera: PerspectiveCamera,
-  _orbitPosition: Vector3,
-  _orbitTarget: Vector3,
-  headPosition: HeadPose | null,
-  screenDimensions: ScreenDimensionsCm,
-  nearPlane: number,
-  farPlane: number,
-  motion: MotionTuning,
-): void => {
-  const activeHead = headPosition ?? {
-    x: 0,
-    y: 0,
-    z: DEFAULT_HEAD_Z_CM,
-    confidence: 0,
-    faceCount: 0,
+
+/** Physical size of the current viewport, assuming CSS reference density. */
+export const viewportToScreenCm = (size: ViewportSize): ScreenDimensionsCm => ({
+  width: size.width / CSS_PX_PER_CM,
+  height: size.height / CSS_PX_PER_CM,
+});
+
+export interface CameraRig {
+  /** Call once per rendered frame, before the world update. */
+  update(
+    camera: PerspectiveCamera,
+    headPose: HeadPose | null,
+    screen: ScreenDimensionsCm,
+    nearPlane: number,
+    farPlane: number,
+    dt: number,
+  ): void;
+}
+
+// Easing time constants (seconds). Tracking is already 1-euro filtered — the
+// short tau only bridges the tracker's ~45Hz updates to the render rate.
+// The long tau gives a gentle glide back to neutral when tracking drops,
+// instead of a snap (always animate from the current value).
+const TAU_TRACKING = 0.06;
+const TAU_RETURN = 0.45;
+
+// Piecewise-linear view-scale curve through the three constant knots.
+const viewScaleFor = (z: number): number => {
+  if (z <= DEFAULT_HEAD_Z_CM) {
+    const t = clamp((z - MIN_HEAD_Z_CM) / (DEFAULT_HEAD_Z_CM - MIN_HEAD_Z_CM), 0, 1);
+    return VIEW_SCALE_NEAR + (VIEW_SCALE_NEUTRAL - VIEW_SCALE_NEAR) * t;
+  }
+  const t = clamp((z - DEFAULT_HEAD_Z_CM) / (MAX_HEAD_Z_CM - DEFAULT_HEAD_Z_CM), 0, 1);
+  return VIEW_SCALE_NEUTRAL + (VIEW_SCALE_FAR - VIEW_SCALE_NEUTRAL) * t;
+};
+
+export const createCameraRig = (): CameraRig => {
+  let cx = 0;
+  let cy = 0;
+  let cz = DEFAULT_HEAD_Z_CM;
+
+  return {
+    update(camera, headPose, screen, nearPlane, farPlane, dt) {
+      const tx = headPose?.x ?? 0;
+      const ty = headPose?.y ?? 0;
+      const tz = headPose?.z ?? DEFAULT_HEAD_Z_CM;
+
+      const tau = headPose ? TAU_TRACKING : TAU_RETURN;
+      const k = dt > 0 ? 1 - Math.exp(-dt / tau) : 1;
+      cx += (tx - cx) * k;
+      cy += (ty - cy) * k;
+      cz += (tz - cz) * k;
+
+      // Mapped view rectangle in the window plane: sized by the zoom curve,
+      // in the aspect of the physical screen.
+      const viewScale = viewScaleFor(cz);
+      const halfW = (screen.width * viewScale) / 2;
+      const halfH = (screen.height * viewScale) / 2;
+
+      // Lateral offsets, gained and clamped so the frustum never degenerates
+      // into a grazing angle at extreme zoom-in.
+      const px = clamp(cx * PARALLAX_GAIN, -halfW * 0.75, halfW * 0.75);
+      const py = clamp(cy * PARALLAX_GAIN, -halfH * 0.75, halfH * 0.75);
+
+      // Eye position in world space. View axis stays perpendicular to the
+      // window plane — the off-axis frustum does the "looking", not rotation.
+      camera.position.set(px, py, cz);
+      camera.rotation.set(0, 0, 0);
+
+      const left = ((-halfW - px) * nearPlane) / cz;
+      const right = ((halfW - px) * nearPlane) / cz;
+      const top = ((halfH - py) * nearPlane) / cz;
+      const bottom = ((-halfH - py) * nearPlane) / cz;
+
+      camera.projectionMatrix.makePerspective(left, right, top, bottom, nearPlane, farPlane);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    },
   };
-
-  const xRaw = clamp(
-    (motion.invertX ? -activeHead.x : activeHead.x) * motion.sensitivityX,
-    -HEAD_X_RANGE,
-    HEAD_X_RANGE,
-  );
-  const yRaw = clamp(
-    (motion.invertY ? -activeHead.y : activeHead.y) * motion.sensitivityY,
-    -HEAD_Y_RANGE,
-    HEAD_Y_RANGE,
-  );
-  const x = applyDeadzone(xRaw, HEAD_DEADZONE_X) * 0.3;
-  const y = applyDeadzone(yRaw, HEAD_DEADZONE_Y) * 0.3;
-  const zDelta = activeHead.z - DEFAULT_HEAD_Z_CM;
-  const tunedDeltaRaw = (motion.invertZ ? -zDelta : zDelta) * motion.sensitivityZ;
-  const tunedDelta = applyDeadzone(tunedDeltaRaw, HEAD_DEADZONE_Z);
-  const headZ = clamp(DEFAULT_HEAD_Z_CM + tunedDelta, MIN_HEAD_Z_CM, MAX_HEAD_Z_CM);
-
-  // Head tracking must not touch camera world transform.
-  // Orbit/dolly owns camera position + orientation. We only shift frustum planes.
-
-  // Off-axis frustum — computed from the head's physical position relative to
-  // the screen plane. headZ is the eye-to-screen distance in scene units (≈ cm).
-  // x and y are the lateral offsets from screen centre.
-  const halfW = screenDimensions.width / 2;
-  const halfH = screenDimensions.height / 2;
-
-  const left = ((-halfW - x) * nearPlane) / headZ;
-  const right = ((halfW - x) * nearPlane) / headZ;
-  const top = ((halfH - y) * nearPlane) / headZ;
-  const bottom = ((-halfH - y) * nearPlane) / headZ;
-
-  camera.projectionMatrix.makePerspective(left, right, top, bottom, nearPlane, farPlane);
-  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 };

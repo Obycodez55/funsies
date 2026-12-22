@@ -33,20 +33,26 @@ pnpm preview
 
 ## Foundation Modules
 
-- `src/core/tracker.ts` — webcam + Face Landmarker pipeline, smoothing, and face-count gating
-- `src/core/camera.ts` — per-frame off-axis frustum projection update
+- `src/core/tracker.ts` — webcam + Face Landmarker pipeline, calibrated pose estimation, 1-euro filtering, face-count gating
+- `src/core/camera.ts` — camera rig: head-positioned eye + off-axis frustum (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay
 
-## Projection Units and Calibration Assumption
+## Projection Model
 
-Current off-axis projection uses physical screen dimensions in cm:
+World convention: 1 unit = 1 cm, the screen plane is z=0 with the viewport
+rectangle centred on the origin, and scenes live behind it (z < 0). Every frame
+the camera is placed at the head's physical position and the frustum is skewed
+so the near plane maps exactly onto the screen rectangle. The physical viewport
+size is derived from CSS pixels (96/inch); the tracker calibrates its neutral
+pose over the first ~0.7s of stable tracking, so sit naturally when granting
+camera access.
 
-- width: `53.0 cm`
-- height: `29.8 cm` (16:9)
+## Mouse Simulation
 
-Head pose is normalized into the same approximate cm space. This is a practical default for foundation testing; a per-device calibration step can be added later.
+Append `?sim=mouse` to drive the head pose with the pointer (wheel = lean
+in/out) — useful for testing the projection without a webcam.
 
 ## Smoke Test Checklist
 
