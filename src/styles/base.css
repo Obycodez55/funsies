@@ -38,3 +38,153 @@ canvas {
   font-size: 12px;
   line-height: 1.45;
 }
+
+.strength-label,
+.sound-hint {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(6, 11, 22, 0.72);
+  font-size: 12px;
+  color: #dce8ff;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+
+.sound-hint {
+  right: auto;
+  left: 16px;
+}
+
+.strength-label.visible,
+.sound-hint.visible {
+  opacity: 1;
+}
+
+.hud-toast {
+  position: fixed;
+  bottom: 28px;
+  left: 50%;
+  z-index: 20;
+  max-width: min(82vw, 480px);
+  padding: 11px 20px;
+  border: 1px solid rgba(120, 170, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(6, 11, 22, 0.72);
+  backdrop-filter: blur(10px);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  color: #dce8ff;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(8px);
+  transition:
+    opacity 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.hud-toast.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-toast,
+  .hud-toast.visible {
+    transform: translateX(-50%);
+    transition: opacity 200ms ease;
+  }
+}
+
+.hand-cursor {
+  position: fixed;
+  top: -14px;
+  left: -14px;
+  z-index: 15;
+  width: 28px;
+  height: 28px;
+  border: 1.5px solid rgba(220, 232, 255, 0.55);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    scale 140ms ease-out,
+    opacity 200ms ease-out,
+    background-color 140ms ease-out,
+    box-shadow 200ms ease-out;
+}
+
+.hand-cursor.visible {
+  opacity: 0.6;
+}
+
+.hand-cursor.near {
+  opacity: 1;
+  box-shadow: 0 0 18px rgba(255, 226, 170, 0.55);
+}
+
+.hand-cursor.holding {
+  opacity: 1;
+  scale: 0.5;
+  background-color: rgba(255, 236, 200, 0.95);
+  box-shadow: 0 0 36px 8px rgba(255, 214, 140, 0.6);
+}
+
+.hand-cursor.visible:not(.holding)::after {
+  content: attr(data-hint);
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  translate: -50% 0;
+  font-size: 13px;
+  white-space: nowrap;
+  color: #dce8ff;
+  text-shadow: 0 1px 6px #000;
+}
+
+/* Carrying something with an open hand, in click mode. */
+.hand-cursor.carrying:not(.holding) {
+  opacity: 1;
+  background-color: rgba(255, 226, 170, 0.35);
+  box-shadow: 0 0 28px 6px rgba(255, 214, 140, 0.5);
+}
+
+.grab-switch {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 15;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid rgba(220, 232, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.6);
+  color: #dce8ff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 160ms ease-out;
+}
+
+.grab-switch:hover,
+.grab-switch:focus-visible {
+  opacity: 1;
+}
+
+.grab-switch kbd {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(220, 232, 255, 0.14);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+}

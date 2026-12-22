@@ -58,20 +58,37 @@ pnpm preview
 
 ## Foundation Modules
 
-- `src/core/tracker.ts` — webcam + Face Landmarker pipeline, smoothing, and face-count gating
-- `src/core/camera.ts` — per-frame off-axis frustum projection update
+- `src/core/tracker.ts` — webcam to head position: calibrated pose estimation, 1-euro filtering, face-count gating
+- `src/core/vision.ts` — runs face and hand detection in workers (`vision-worker.ts`), so they never hold up drawing
+- `src/core/hand-tracker.ts` — webcam to hand position and pinch
+- `src/worlds/grab.ts` — pinch to spin planets, throw asteroids and drag space itself
+- `src/worlds/gestures.ts` — decides what your hands mean: one pinching holds, both pinching zoom. `G` switches between holding while you pinch and picking up with one pinch, dropping with the next
+- `src/worlds/travel.ts` — where you have dragged space to, and which planet that brings forward
+- `src/core/camera.ts` — puts the camera at your eyes and skews its view to the screen edges (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
+- `src/worlds/space.ts` — the space world, a shallow box behind the screen
+- `src/worlds/space-look.ts` — how space is painted: planet air and clouds, the Sun, rock, the Milky Way
+- `src/worlds/space-sights.ts` — stars, Io and Europa, the comet, black hole, galaxy and shooting stars
+- `src/core/space-sound.ts` — generated sound for space, driven by head movement
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay
 
-## Projection Units and Calibration Assumption
+## Projection Model
 
-Current off-axis projection uses physical screen dimensions in cm:
+World convention: 1 unit = 1 cm, the screen plane is z=0 with the viewport
+rectangle centred on the origin, and scenes live mostly behind it (z < 0). Every frame
+the camera is placed at the head's physical position and the frustum is skewed
+so the near plane maps exactly onto the screen rectangle. The physical viewport
+size is known for MacBook Pro screens and otherwise assumes 96 CSS px/inch (set
+`?screencm=<screen width>` to correct it). Up/down arrows or `?strength=` change
+how strongly the view reacts (1 = physically exact). The tracker calibrates its neutral
+pose over the first ~0.7s of stable tracking, so sit naturally when granting
+camera access.
 
-- width: `53.0 cm`
-- height: `29.8 cm` (16:9)
+## Mouse Simulation
 
-Head pose is normalized into the same approximate cm space. This is a practical default for foundation testing; a per-device calibration step can be added later.
+Append `?sim=mouse` to drive the head pose with the pointer (wheel = lean
+in/out) — useful for testing the projection without a webcam.
 
 ## Smoke Test Checklist
 

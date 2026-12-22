@@ -1,22 +1,21 @@
 import "./styles/base.css";
-import { Vector3 } from "three";
 import {
   APP_MODE,
   type AppMode,
-  CAMERA_FAR,
-  CAMERA_NEAR,
+  DEFAULT_HEAD_Z_CM,
   DEFAULT_MODE,
-  MOTION_TUNING,
-  SCREEN_DIMENSIONS_CM,
+  MAX_HEAD_Z_CM,
+  MIN_HEAD_Z_CM,
 } from "./shared/constants";
+import { clamp } from "./shared/math";
 import { createRendererRuntime } from "./core/renderer";
+import { HandTracker } from "./core/hand-tracker";
 import { HeadTracker } from "./core/tracker";
-import { updateCamera } from "./core/camera";
-import { createOrbitController } from "./core/orbit";
+import { createWindowCamera } from "./core/camera";
 import { createTestWorld } from "./worlds/test-world";
 import { createSpaceWorld } from "./worlds/space";
 import { createOverlay } from "./ui/overlay";
-import type { SceneModule } from "./shared/types";
+import type { FrameState, HandPose, SceneModule } from "./shared/types";
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
 if (!appRoot) {
@@ -25,30 +24,89 @@ if (!appRoot) {
 
 const runtime = createRendererRuntime(appRoot);
 const tracker = new HeadTracker();
+const handTracker = new HandTracker();
+const placeCamera = createWindowCamera();
 
-// ─── Orbit controller ─────────────────────────────────────────────────────────
-// Owns camera world position + orientation (locomotion).
-// Initial state: camera at (0, 0, 60) looking toward scene centre at z=-60,
-// matching the previous head-tracking default so the arrival looks the same.
-const orbit = createOrbitController({
-  target: new Vector3(0, 0, -60),
-  radius: 120,
-  azimuth: 0,
-  elevation: 0,
-});
-orbit.attach(appRoot);
+if (import.meta.env.DEV) {
+  (window as unknown as Record<string, unknown>).__funsies = { runtime, tracker, handTracker };
+}
 
-// Pre-allocated: captures orbit position each frame before head tracking shifts it.
-const orbitPositionRef = new Vector3();
+// ─── Mouse simulation (?sim=mouse) ───────────────────────────────────────────
+// Dev aid: drives the head pose from the pointer (wheel = lean in/out) so the
+// off-axis projection can be tested without a webcam. Holding the button pinches;
+// with Shift, a second hand mirrors the first; with Alt, the hand stays in view
+// when you let go of the button.
+
+const createMouseSim = (): { getFrameState(): FrameState } => {
+  const pose = { x: 0, y: 0, z: DEFAULT_HEAD_Z_CM, confidence: 1, faceCount: 1 };
+  let hands: HandPose[] = [];
+  let down = false;
+  let present = true;
+  const moveHands = (e: PointerEvent): void => {
+    const x = (e.clientX / window.innerWidth) * 2 - 1;
+    const y = 1 - (e.clientY / window.innerHeight) * 2;
+    // Hands are seen open for a moment before they pinch.
+    const at = (i: number, x: number, y: number): HandPose => ({
+      x, y, pinching: hands[i]?.pinching ?? false, seen: true,
+    });
+    hands = e.shiftKey ? [at(0, x, y), at(1, -x, -y)] : [at(0, x, y)];
+  };
+  window.addEventListener("pointerdown", (e) => {
+    down = true;
+    moveHands(e);
+  });
+  window.addEventListener("pointerup", (e) => {
+    down = false;
+    if (!e.altKey) hands = [];
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (down || e.altKey) return moveHands(e);
+    hands = [];
+    pose.x = (e.clientX / window.innerWidth - 0.5) * 60;
+    pose.y = -(e.clientY / window.innerHeight - 0.5) * 40;
+  });
+  window.addEventListener(
+    "wheel",
+    (e) => {
+      pose.z = clamp(pose.z + e.deltaY * 0.05, MIN_HEAD_Z_CM, MAX_HEAD_Z_CM);
+    },
+    { passive: true },
+  );
+  // Pointer leaving the page simulates leaving the window's view.
+  document.documentElement.addEventListener("mouseleave", () => {
+    present = false;
+  });
+  document.documentElement.addEventListener("mouseenter", () => {
+    present = true;
+  });
+  return {
+    getFrameState: () => {
+      const now = hands;
+      hands = hands.map((hand) => ({ ...hand, pinching: down }));
+      return present
+        ? {
+            rawHeadPose: { ...pose },
+            headPose: { ...pose },
+            trackerStatus: "tracking",
+            hands: now,
+          }
+        : { rawHeadPose: null, headPose: null, trackerStatus: "no-face" };
+    },
+  };
+};
+
+const urlParams = new URLSearchParams(window.location.search);
+const mouseSim = urlParams.get("sim") === "mouse" ? createMouseSim() : null;
 
 // ─── World factory ────────────────────────────────────────────────────────────
+
 const worldFactory: Record<AppMode, () => SceneModule> = {
   [APP_MODE.TEST_WORLD]: createTestWorld,
   [APP_MODE.SPACE]: createSpaceWorld,
 };
 
 const parseModeFromUrl = (): AppMode => {
-  const world = new URLSearchParams(window.location.search).get("world");
+  const world = urlParams.get("world");
   if (world === APP_MODE.SPACE) return APP_MODE.SPACE;
   if (world === APP_MODE.TEST_WORLD) return APP_MODE.TEST_WORLD;
   return DEFAULT_MODE;
@@ -59,34 +117,42 @@ let world = worldFactory[activeMode]();
 world.init(runtime.ctx);
 world.resize(runtime.size);
 
-const overlay = createOverlay(appRoot);
+// ─── Strength (up/down arrows, or ?strength=) ─────────────────────────────────
+
+let strength = clamp(Number(urlParams.get("strength")) || 1.4, 0.4, 3);
+const strengthLabel = document.createElement("div");
+strengthLabel.className = "strength-label";
+appRoot.appendChild(strengthLabel);
+let hideLabelTimer = 0;
+
+const changeStrength = (by: number): void => {
+  strength = clamp(Math.round((strength + by) * 10) / 10, 0.4, 3);
+  strengthLabel.textContent = `Strength ${strength.toFixed(1)}`;
+  strengthLabel.classList.add("visible");
+  window.clearTimeout(hideLabelTimer);
+  hideLabelTimer = window.setTimeout(() => strengthLabel.classList.remove("visible"), 1500);
+};
+
+const overlay = createOverlay(appRoot, urlParams.get("debug") === "1");
+
+let measurement: { update(dt: number, state: FrameState): void } | null = null;
+if (import.meta.env.DEV && urlParams.get("measure") === "1") {
+  void import("./dev/measure").then((m) => {
+    measurement = m.createMeasurement(runtime, tracker);
+  });
+}
 
 let fps = 0;
 runtime.setFrameHandler((dt) => {
-  const frameState = tracker.getFrameState();
+  const frameState = mouseSim
+    ? mouseSim.getFrameState()
+    : { ...tracker.getFrameState(), hands: handTracker.getHands() };
 
-  // 1. Orbit controller: moves camera in world space (locomotion).
-  orbit.update(dt, runtime.ctx.camera);
-
-  // 2. Capture orbit-set position before head tracking shifts it.
-  orbitPositionRef.copy(runtime.ctx.camera.position);
-
-  // 3. Head tracking: small parallax offset in camera-local space + off-axis frustum.
-  //    Completely independent — never reads or writes orbit state.
-  updateCamera(
-    runtime.ctx.camera,
-    orbitPositionRef,
-    orbit.getTarget(),
-    frameState.headPose,
-    SCREEN_DIMENSIONS_CM,
-    CAMERA_NEAR,
-    CAMERA_FAR,
-    MOTION_TUNING,
-  );
-
+  placeCamera(runtime.ctx.camera, frameState.headPose, runtime.size, strength, dt);
   world.update(dt, frameState);
   fps = dt > 0 ? 1 / dt : fps;
   overlay.update(frameState, fps);
+  measurement?.update(dt, frameState);
 });
 
 const switchWorld = (nextMode: AppMode): void => {
@@ -102,6 +168,11 @@ const handleKeySwitch = (event: KeyboardEvent): void => {
   const key = event.key.toLowerCase();
   if (key === "s") switchWorld(APP_MODE.SPACE);
   else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
+  else if (key === "d") overlay.toggleDebug();
+  else if (key === "arrowup" || key === "arrowdown") {
+    event.preventDefault();
+    changeStrength(key === "arrowup" ? 0.2 : -0.2);
+  }
 };
 
 const handleResize = (): void => {
@@ -112,12 +183,22 @@ window.addEventListener("keydown", handleKeySwitch);
 window.addEventListener("resize", handleResize);
 
 const boot = async (): Promise<void> => {
-  try {
-    await tracker.start();
-  } catch (error) {
-    console.error(error);
-  }
+  // Draw first: the scene shouldn't wait for the camera prompt or the face model.
   runtime.start();
+  if (!mouseSim) {
+    try {
+      await tracker.start();
+    } catch (error) {
+      console.error(error);
+      console.info("Tip: append ?sim=mouse to drive the head pose with the pointer.");
+      return;
+    }
+    try {
+      if (tracker.video) await handTracker.start(tracker.video);
+    } catch (error) {
+      console.warn("Hands are unavailable; looking around still works.", error);
+    }
+  }
 };
 
 void boot();
@@ -126,8 +207,8 @@ window.addEventListener("beforeunload", () => {
   runtime.stop();
   world.dispose();
   overlay.destroy();
+  handTracker.dispose();
   tracker.dispose();
-  orbit.detach();
   window.removeEventListener("keydown", handleKeySwitch);
   window.removeEventListener("resize", handleResize);
   runtime.dispose();
