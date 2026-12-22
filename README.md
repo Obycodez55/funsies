@@ -8,11 +8,13 @@ Head-tracked 3D in the browser. Your webcam follows where your head is, and the 
 - **Projection:** Three.js moves the camera to match your head and skews the projection (an off-axis frustum) every frame, so the edges of the screen stay fixed like a window frame.
 - **One viewer:** the illusion only works for one point of view. With no face, or two faces, in frame, the scene stops following and the overlay says `no-face` or `multi-face`.
 
-Tracking runs in the browser and the webcam video is not sent anywhere. The only outside requests are for the MediaPipe WASM files (jsDelivr) and the face model (Google Cloud Storage).
+Tracking runs in the browser and the webcam video is not sent anywhere. The only outside requests are for the MediaPipe WASM files (jsDelivr) and the face and hand models (Google Cloud Storage).
 
 ## Try it
 
-There is no hosted version yet, so run it locally. You need a webcam, Node.js 20.19+ or 22.12+, and pnpm.
+Open **https://funsies-two.vercel.app** on a computer with a webcam and allow camera access. The first visit downloads the tracking models, so it can take a minute on a slow connection.
+
+To run it locally you need Node.js 20.19+ or 22.12+, and pnpm.
 
 ```bash
 git clone https://github.com/Obycodez55/funsies.git
