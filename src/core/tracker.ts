@@ -92,6 +92,9 @@ export class HeadTracker {
   private filterZ = new OneEuroFilter(ONE_EURO_MIN_CUTOFF, ONE_EURO_BETA, ONE_EURO_D_CUTOFF);
   private lastPoseTs = 0;
 
+  /** Raw tracker timings, read by the dev measurement tool. */
+  readonly diagnostics = { poseId: 0, detectMs: 0, rollDeg: 0, video: "" };
+
   async start(): Promise<void> {
     if (this.rafId !== 0) {
       return;
@@ -215,6 +218,9 @@ export class HeadTracker {
     this.lastVideoTime = this.videoElement.currentTime;
 
     const result = this.faceLandmarker.detectForVideo(this.videoElement, now);
+    this.diagnostics.detectMs = performance.now() - now;
+    this.diagnostics.poseId += 1;
+    this.diagnostics.video = `${this.videoElement.videoWidth}x${this.videoElement.videoHeight}`;
     this.updateStateFromResult(result, now);
   }
 
@@ -253,6 +259,8 @@ export class HeadTracker {
         ? this.videoElement.videoHeight / this.videoElement.videoWidth
         : 0.5625;
     const eyeDistance = measureEyeDistance(leftEye, rightEye, videoAspect);
+    this.diagnostics.rollDeg =
+      (Math.atan2((rightEye.y - leftEye.y) * videoAspect, rightEye.x - leftEye.x) * 180) / Math.PI;
     if (eyeDistance <= 0.0001) {
       this.clearFace("no-face");
       return;

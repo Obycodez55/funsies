@@ -66,9 +66,11 @@ const GradeShader = {
   `,
 };
 
-interface RendererRuntime {
+export interface RendererRuntime {
   ctx: AppContext;
   size: ViewportSize;
+  /** Main-thread time spent on the last frame (update + draw calls). */
+  stats: { cpuMs: number };
   setFrameHandler(handler: (dt: number) => void): void;
   resize(): void;
   /** Render exactly one frame with a fixed timestep (offline capture). */
@@ -111,6 +113,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   let frameHandler: ((dt: number) => void) | null = null;
   let rafId = 0;
   let lastTs = 0;
+  const stats = { cpuMs: 0 };
 
   const size: ViewportSize = {
     width: 0,
@@ -161,8 +164,10 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       gradePass.uniforms.uTime!.value = ts / 1000;
     }
     try {
+      const startedAt = performance.now();
       frameHandler?.(dt);
       composer.render();
+      stats.cpuMs = performance.now() - startedAt;
     } catch (error) {
       console.error("[renderer] frame loop crashed:", error);
       rafId = 0;
@@ -201,6 +206,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   return {
     ctx: { scene, camera, renderer, setBloom, setGrade },
     size,
+    stats,
     setFrameHandler(handler) {
       frameHandler = handler;
     },

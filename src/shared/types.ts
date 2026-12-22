@@ -23,6 +23,8 @@ export interface FrameState {
   trackerStatus: TrackerStatus;
 }
 
+export type WindowFeel = "current" | "depth";
+
 export interface ViewportSize {
   width: number;
   height: number;
@@ -63,5 +65,7 @@ export interface SceneModule {
   screenCm?(size: ViewportSize): ScreenDimensionsCm;
   update(dt: number, frameState: FrameState): void;
   resize(size: ViewportSize): void;
+  /** Switch how the window responds to your head (feel test). */
+  setFeel?(feel: WindowFeel, size: ViewportSize): void;
   dispose(): void;
 }

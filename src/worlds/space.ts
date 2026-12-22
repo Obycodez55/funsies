@@ -30,6 +30,7 @@ import {
   COMET_INTERVAL_MAX,
   COMET_INTERVAL_MIN,
   CSS_PX_PER_CM,
+  DEFAULT_HEAD_Z_CM,
   HEAD_STILL_DURATION,
   MOON_ORBIT_PERIOD,
   SPACE_WORLD_CONFIG,
@@ -41,10 +42,12 @@ import {
   WINDOW_REFERENCE_CM,
   WINDOW_SCALE,
 } from "../shared/constants";
+import { physicalScreenCm } from "../core/window-feel";
 import { createSpaceAudio } from "../core/audio";
+import { createSpaceDiorama } from "./space-diorama";
 import type { EventPanner } from "../core/audio";
 import { spaceBloomProfile } from "../shared/postfx";
-import type { AppContext, FrameState, SceneModule, ViewportSize } from "../shared/types";
+import type { AppContext, FrameState, SceneModule, ViewportSize, WindowFeel } from "../shared/types";
 
 // ─── Shaders ─────────────────────────────────────────────────────────────────
 
@@ -275,6 +278,7 @@ export const createSpaceWorld = (): SceneModule => {
   let sceneGroup: Group | null = null;
   let skybox: Mesh | null = null;
   let ambient: AmbientLight | null = null;
+  let lights: Group | null = null;
 
   // ── The window (wall, well, shutters, glass) ────────────────────────────────
   let windowGroup: Group | null = null;
@@ -349,6 +353,10 @@ export const createSpaceWorld = (): SceneModule => {
   let warpPanner: EventPanner | null = null;
 
   const MOON_ORBIT_R = 32;
+
+  // Feel test: "depth" swaps the whole scene for a shallow box behind the screen.
+  let feel: WindowFeel = "current";
+  let diorama: ReturnType<typeof createSpaceDiorama> | null = null;
 
   // ─── Builders ───────────────────────────────────────────────────────────────
 
@@ -461,7 +469,7 @@ export const createSpaceWorld = (): SceneModule => {
    * edge, heavy shutter plates that slide apart, and a whisper of glass.
    * Rebuilt whenever the viewport (and so the aperture) changes.
    */
-  const rebuildWindow = (screenWidthCm: number, screenHeightCm: number): void => {
+  const rebuildWindow = (W: number, H: number): void => {
     if (!sceneCtx) return;
 
     if (windowGroup) {
@@ -477,8 +485,6 @@ export const createSpaceWorld = (): SceneModule => {
       stripMaterial = null;
     }
 
-    const W = screenWidthCm * WINDOW_SCALE;
-    const H = screenHeightCm * WINDOW_SCALE;
     const t = 5; // frame thickness
     const depth = 9; // well depth
     const zMid = -depth / 2 + 0.5;
@@ -688,7 +694,10 @@ export const createSpaceWorld = (): SceneModule => {
       keyLight.position.set(140, 90, 80);
       const fillLight = new DirectionalLight(0x4a66b0, 0.3);
       fillLight.position.set(-120, -40, -60);
-      sceneGroup.add(keyLight, fillLight);
+      // Kept out of sceneGroup: moving that would swing the sunlight around.
+      lights = new Group();
+      lights.add(keyLight, fillLight);
+      ctx.scene.add(lights);
       ambient = new AmbientLight(0x1a2033, 0.35);
       ctx.scene.add(ambient);
 
@@ -742,7 +751,7 @@ export const createSpaceWorld = (): SceneModule => {
       nebulaLayers.forEach((l) => sceneGroup!.add(l));
 
       // The window itself (aperture from the reference size until first resize).
-      rebuildWindow(WINDOW_REFERENCE_CM.width / WINDOW_SCALE, WINDOW_REFERENCE_CM.height / WINDOW_SCALE);
+      rebuildWindow(WINDOW_REFERENCE_CM.width, WINDOW_REFERENCE_CM.height);
 
       // ── Planets ──────────────────────────────────────────────────────────
       jupiter = track(
@@ -934,6 +943,7 @@ export const createSpaceWorld = (): SceneModule => {
     update(dt: number, frameState: FrameState) {
       if (!sceneCtx || !sceneGroup) return;
       time += dt;
+      if (feel === "depth") diorama?.update(dt);
       audio?.update(dt);
       if (frameState.headPose) {
         audio?.setHeadDistance(frameState.headPose.z);
@@ -1021,7 +1031,7 @@ export const createSpaceWorld = (): SceneModule => {
 
       // ── Warp streaks ────────────────────────────────────────────────────
       warpSpawnTimer += dt;
-      if (!reducedMotion && warpSpawnTimer >= warpNextSpawn) {
+      if (!reducedMotion && feel === "current" && warpSpawnTimer >= warpNextSpawn) {
         const idle = warpPool.find((e) => e.state === "idle");
         if (idle) {
           idle.state = "animating";
@@ -1065,7 +1075,7 @@ export const createSpaceWorld = (): SceneModule => {
 
       // ── Comet ────────────────────────────────────────────────────────────
       cometTimer += dt;
-      if (!cometActive && cometTimer >= cometNextAt) {
+      if (feel === "current" && !cometActive && cometTimer >= cometNextAt) {
         cometTimer = 0;
         cometNextAt = rnd(COMET_INTERVAL_MIN, COMET_INTERVAL_MAX);
         spawnComet();
@@ -1089,7 +1099,7 @@ export const createSpaceWorld = (): SceneModule => {
 
       // ── Supernova ────────────────────────────────────────────────────────
       supernovaTimer += dt;
-      if (supernovaElapsed < 0 && supernovaTimer >= supernovaNextAt) {
+      if (feel === "current" && supernovaElapsed < 0 && supernovaTimer >= supernovaNextAt) {
         supernovaTimer = 0;
         supernovaNextAt = rnd(SUPERNOVA_INTERVAL_MIN, SUPERNOVA_INTERVAL_MAX);
         supernovaElapsed = 0;
@@ -1132,7 +1142,7 @@ export const createSpaceWorld = (): SceneModule => {
           prevHeadY = head.y;
         } else {
           headStillTimer += dt;
-          if (headStillTimer >= HEAD_STILL_DURATION && !shootingStarActive) {
+          if (feel === "current" && headStillTimer >= HEAD_STILL_DURATION && !shootingStarActive) {
             shootingStarActive = true;
             shootingStarElapsed = 0;
             headStillTimer = 0;
@@ -1166,11 +1176,33 @@ export const createSpaceWorld = (): SceneModule => {
     },
 
     resize(size: ViewportSize) {
-      rebuildWindow(size.width / CSS_PX_PER_CM, size.height / CSS_PX_PER_CM);
+      rebuildWindow(
+        (size.width / CSS_PX_PER_CM) * WINDOW_SCALE,
+        (size.height / CSS_PX_PER_CM) * WINDOW_SCALE,
+      );
+      if (windowGroup) windowGroup.visible = feel === "current";
+      diorama?.fit(physicalScreenCm(size).width);
+    },
+
+    setFeel(next: WindowFeel, size: ViewportSize) {
+      feel = next;
+      const depth = feel === "depth";
+      if (depth && !diorama && sceneCtx) {
+        sceneCtx.renderer.shadowMap.enabled = true;
+        diorama = createSpaceDiorama(sceneCtx.renderer);
+        sceneCtx.scene.add(diorama.group);
+      }
+      if (diorama) diorama.group.visible = depth;
+      for (const part of [sceneGroup, skybox, lights, ambient]) {
+        if (part) part.visible = !depth;
+      }
+      this.resize(size);
     },
 
     dispose() {
       if (!sceneCtx) return;
+      diorama?.dispose();
+      diorama = null;
 
       if (windowGroup) {
         sceneCtx.scene.remove(windowGroup);
@@ -1187,6 +1219,10 @@ export const createSpaceWorld = (): SceneModule => {
       if (skybox) {
         sceneCtx.scene.remove(skybox);
         skybox = null;
+      }
+      if (lights) {
+        sceneCtx.scene.remove(lights);
+        lights = null;
       }
       if (ambient) {
         sceneCtx.scene.remove(ambient);

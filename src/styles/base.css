@@ -39,6 +39,19 @@ canvas {
   line-height: 1.45;
 }
 
+.feel-label {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(6, 11, 22, 0.72);
+  font-size: 12px;
+  color: #dce8ff;
+  pointer-events: none;
+}
+
 .hud-toast {
   position: fixed;
   bottom: 28px;

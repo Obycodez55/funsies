@@ -13,6 +13,7 @@ import { clamp } from "./shared/math";
 import { createRendererRuntime } from "./core/renderer";
 import { HeadTracker } from "./core/tracker";
 import { createCameraRig, viewportToScreenCm } from "./core/camera";
+import { createRealWindowCamera, nextFeel, parseFeel, WINDOW_FEELS } from "./core/window-feel";
 import { createTestWorld } from "./worlds/test-world";
 import { createSpaceWorld } from "./worlds/space";
 import { createOverlay } from "./ui/overlay";
@@ -26,6 +27,7 @@ if (!appRoot) {
 const runtime = createRendererRuntime(appRoot);
 const tracker = new HeadTracker();
 const cameraRig = createCameraRig();
+const realWindowCamera = createRealWindowCamera();
 
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__funsies = { runtime };
@@ -90,24 +92,63 @@ let world = worldFactory[activeMode]();
 world.init(runtime.ctx);
 world.resize(runtime.size);
 
+// ─── Feel test (F key, up/down arrows for strength) ──────────────────────────
+
+const REAL_WINDOW_NEAR = 1;
+const REAL_WINDOW_FAR = 6000;
+let feel = parseFeel(urlParams.get("feel"));
+let strength = clamp(Number(urlParams.get("strength")) || 1.4, 0.4, 3);
+const feelLabel = document.createElement("div");
+feelLabel.className = "feel-label";
+appRoot.appendChild(feelLabel);
+
+const applyFeel = (): void => {
+  world.setFeel?.(feel, runtime.size);
+  feelLabel.textContent =
+    feel === "depth"
+      ? `${WINDOW_FEELS[feel]} · strength ${strength.toFixed(1)} (↑ more, ↓ less) · F to switch`
+      : `${WINDOW_FEELS[feel]} · F to switch`;
+};
+applyFeel();
+
 const overlay = createOverlay(appRoot, urlParams.get("debug") === "1");
+
+let measurement: { update(dt: number, state: FrameState): void } | null = null;
+if (import.meta.env.DEV && urlParams.get("measure") === "1") {
+  void import("./dev/measure").then((m) => {
+    measurement = m.createMeasurement(runtime, tracker);
+  });
+}
 
 let fps = 0;
 runtime.setFrameHandler((dt) => {
   const frameState = mouseSim ? mouseSim.getFrameState() : tracker.getFrameState();
 
-  cameraRig.update(
-    runtime.ctx.camera,
-    frameState.headPose,
-    viewportToScreenCm(runtime.size),
-    CAMERA_NEAR,
-    CAMERA_FAR,
-    dt,
-  );
+  if (feel === "current") {
+    cameraRig.update(
+      runtime.ctx.camera,
+      frameState.headPose,
+      viewportToScreenCm(runtime.size),
+      CAMERA_NEAR,
+      CAMERA_FAR,
+      dt,
+    );
+  } else {
+    realWindowCamera(
+      runtime.ctx.camera,
+      frameState.headPose,
+      runtime.size,
+      strength,
+      REAL_WINDOW_NEAR,
+      REAL_WINDOW_FAR,
+      dt,
+    );
+  }
 
   world.update(dt, frameState);
   fps = dt > 0 ? 1 / dt : fps;
   overlay.update(frameState, fps);
+  measurement?.update(dt, frameState);
 });
 
 const switchWorld = (nextMode: AppMode): void => {
@@ -117,6 +158,7 @@ const switchWorld = (nextMode: AppMode): void => {
   world = worldFactory[activeMode]();
   world.init(runtime.ctx);
   world.resize(runtime.size);
+  applyFeel();
 };
 
 const handleKeySwitch = (event: KeyboardEvent): void => {
@@ -124,6 +166,14 @@ const handleKeySwitch = (event: KeyboardEvent): void => {
   if (key === "s") switchWorld(APP_MODE.SPACE);
   else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
   else if (key === "d") overlay.toggleDebug();
+  else if (key === "f") {
+    feel = nextFeel(feel);
+    applyFeel();
+  } else if (feel === "depth" && (key === "arrowup" || key === "arrowdown")) {
+    event.preventDefault();
+    strength = clamp(Math.round((strength + (key === "arrowup" ? 0.2 : -0.2)) * 10) / 10, 0.4, 3);
+    applyFeel();
+  }
 };
 
 const handleResize = (): void => {
