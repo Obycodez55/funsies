@@ -30,6 +30,14 @@ const createDefaultFrameState = (): FrameState => ({
 export const measureEyeDistance = (left: EyePoint, right: EyePoint, videoAspect: number): number =>
   Math.hypot(right.x - left.x, (right.y - left.y) * videoAspect, right.z - left.z);
 
+/** With nobody there, look this often until someone comes back. */
+const SEARCH_MS = 250;
+const SEARCH_AFTER_MS = 3000;
+/** While you sit still, every other camera picture will do. */
+const CALM_MS = 55;
+/** Always rest a little between readings, however slow the device. */
+const REST_FACTOR = 1.3;
+
 interface CalibrationSample {
   eyeDistance: number;
   midX: number;
@@ -62,6 +70,10 @@ export class HeadTracker {
   private frameState: FrameState = createDefaultFrameState();
   private rafId = 0;
   private lastVideoTime = -1;
+  private nextReadAt = 0;
+  private faceSeenAt = 0;
+  /** Set while nothing is moving, to look half as often. */
+  calm = false;
 
   private calibrationSamples: CalibrationSample[] = [];
   private baselineEyeDistance: number | null = null;
@@ -162,7 +174,8 @@ export class HeadTracker {
 
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user" },
+        // Small on purpose: detection shrinks the picture anyway.
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
         audio: false,
       });
     } catch (error) {
@@ -183,6 +196,7 @@ export class HeadTracker {
     if (!video || !faces || this.reading || video.currentTime === this.lastVideoTime) {
       return;
     }
+    if (performance.now() < this.nextReadAt) return;
 
     this.reading = true;
     this.lastVideoTime = video.currentTime;
@@ -195,6 +209,9 @@ export class HeadTracker {
       this.diagnostics.poseId += 1;
       this.diagnostics.video = `${video.videoWidth}x${video.videoHeight}`;
       this.updateStateFromReading(reading, capturedAt);
+      if (reading.eyes) this.faceSeenAt = capturedAt;
+      const searching = capturedAt - this.faceSeenAt > SEARCH_AFTER_MS;
+      this.nextReadAt = capturedAt + (searching ? SEARCH_MS : Math.max(this.calm ? CALM_MS : 0, reading.detectMs * REST_FACTOR));
       this.reading = false;
     } catch (error) {
       if (this.faces !== faces) return;
@@ -216,11 +233,6 @@ export class HeadTracker {
   private updateStateFromReading({ faceCount, eyes }: FaceReading, nowMs: number): void {
     if (faceCount === 0) {
       this.clearFace("no-face");
-      return;
-    }
-
-    if (faceCount > 1) {
-      this.clearFace("multi-face");
       return;
     }
 

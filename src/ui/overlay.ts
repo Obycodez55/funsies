@@ -1,7 +1,10 @@
+import { IS_TOUCH } from "../shared/device";
 import type { FrameState } from "../shared/types";
 
 interface OverlayApi {
   update(frameState: FrameState, fps: number): void;
+  /** A message is on screen right now. */
+  readonly busy: boolean;
   toggleDebug(): void;
   destroy(): void;
 }
@@ -10,6 +13,8 @@ const formatNum = (value: number | undefined): string =>
   typeof value === "number" ? value.toFixed(2) : "-";
 
 const NO_FACE_GRACE_MS = 1200;
+/** Say it once, then get out of the way. */
+const MESSAGE_MS = 6000;
 
 /**
  * Two layers: a minimal status toast the player actually sees, and a debug
@@ -28,10 +33,15 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
   let showDebug = debugVisible;
   let noFaceSince = 0;
   let currentMessage = "";
+  let hideAt = 0;
 
   const setMessage = (message: string): void => {
-    if (message === currentMessage) return;
+    if (message === currentMessage) {
+      if (performance.now() > hideAt) toast.classList.remove("visible");
+      return;
+    }
     currentMessage = message;
+    hideAt = performance.now() + MESSAGE_MS;
     if (message === "") {
       toast.classList.remove("visible");
     } else {
@@ -44,18 +54,18 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
     if (frameState.trackerStatus !== "no-face") noFaceSince = 0;
     switch (frameState.trackerStatus) {
       case "permission-denied":
-        return "The window needs your eyes — allow camera access and reload.";
+        return IS_TOUCH
+          ? "No camera, so drag to explore. Allow it and reload to look around with your head."
+          : "No camera, so your mouse looks around. Allow it and reload to use your head.";
       case "error":
-        return "Camera unavailable — add ?sim=mouse to the URL to explore with the pointer.";
+        return IS_TOUCH ? "Head tracking didn't start. Drag to explore." : "Head tracking didn't start. Your mouse looks around instead.";
       case "idle":
       case "initializing":
-        return "Opening the window…";
-      case "multi-face":
-        return "Only one pair of eyes at a time 👀";
+        return IS_TOUCH ? "Head tracking is loading. Drag to explore meanwhile." : "Head tracking is loading. Look around with your mouse meanwhile.";
       case "no-face": {
         const now = performance.now();
         if (noFaceSince === 0) noFaceSince = now;
-        return now - noFaceSince > NO_FACE_GRACE_MS ? "Waiting for you…" : currentMessage;
+        return now - noFaceSince > NO_FACE_GRACE_MS && !frameState.active ? "Waiting for you…" : currentMessage;
       }
       case "tracking":
         return (frameState.headPose?.confidence ?? 1) < 1 ? "Hold steady a moment…" : "";
@@ -75,6 +85,9 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
         `<div><strong>Raw:</strong> x=${formatNum(raw?.x)} y=${formatNum(raw?.y)} z=${formatNum(raw?.z)} c=${formatNum(raw?.confidence)} faces=${raw?.faceCount ?? 0}</div>`,
         `<div><strong>Smooth:</strong> x=${formatNum(smooth?.x)} y=${formatNum(smooth?.y)} z=${formatNum(smooth?.z)} c=${formatNum(smooth?.confidence)} faces=${smooth?.faceCount ?? 0}</div>`,
       ].join("");
+    },
+    get busy() {
+      return toast.classList.contains("visible");
     },
     toggleDebug() {
       showDebug = !showDebug;

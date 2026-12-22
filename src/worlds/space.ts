@@ -28,7 +28,7 @@ import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { clamp } from "../shared/math";
 import { spaceBloomProfile } from "../shared/postfx";
-import type { AppContext, SceneModule } from "../shared/types";
+import type { AppContext, Command, SceneModule, Skill } from "../shared/types";
 import { createGrab, type Grabbable, type GrabEvents } from "./grab";
 import { createGrabSwitch } from "./grab-switch";
 import {
@@ -498,10 +498,17 @@ const createScene = (renderer: WebGLRenderer) => {
     group,
     places,
     grabbables,
-    /** Fit the box to the screen, so its walls always start at the edges. */
-    fit(widthCm: number): void {
-      group.scale.setScalar(widthCm / DESIGN_WIDTH_CM);
+    /** Fit the box to the screen, so its walls start at the edges. Upright phones get a closer look. */
+    fit(widthCm: number, heightCm: number): void {
+      group.scale.setScalar(Math.max(widthCm, heightCm * 0.6) / DESIGN_WIDTH_CM);
     },
+    /** Fly to whatever this is, if it is a place on the map. */
+    visit(object: Object3D): boolean {
+      const place = stops.find((s) => s.object === object || (object === nucleus && s.object === comet));
+      if (place) travel.visit(place);
+      return place !== undefined;
+    },
+    travel,
     update(dt: number): void {
       clock.value += dt;
       meteors.update(dt);
@@ -539,6 +546,7 @@ export const createSpaceWorld = (): SceneModule => {
   let grab: ReturnType<typeof createGrab> | null = null;
   let grabSwitch: ReturnType<typeof createGrabSwitch> | null = null;
   let presence = 0;
+  let cameraSettled = false;
 
   return {
     init(context) {
@@ -552,25 +560,50 @@ export const createSpaceWorld = (): SceneModule => {
       grabSwitch = createGrabSwitch();
     },
 
-    update(dt, { trackerStatus, hands }) {
+    update(dt, { trackerStatus, hands, pointer = false, active = false, commands = [] }) {
+      const done: Skill[] = [];
       scene?.update(dt);
+      if (!cameraSettled && trackerStatus !== "idle" && trackerStatus !== "initializing") {
+        cameraSettled = true;
+        sound?.cameraSettled();
+      }
 
       // Sound swells when you arrive and falls away when you leave.
-      const here = trackerStatus !== "no-face" && trackerStatus !== "initializing" && trackerStatus !== "idle";
+      const here = trackerStatus !== "no-face" || active;
       presence = Math.min(1, Math.max(0, presence + (here ? dt : -dt) / SOUND_FADE_SECONDS));
       if (ctx && grab && grabSwitch) {
-        const events = grab.update(dt, ctx.camera, hands ?? [], grabSwitch.mode);
+        const events = grab.update(dt, ctx.camera, hands ?? [], pointer ? "hold" : grabSwitch.mode, pointer);
         const { spin, grabbed, thrown } = events;
+        const run = (command: Command): void => {
+          if (!scene || !grab || !ctx) return;
+          if (command.type === "visit") {
+            const object = grab.at(command.x, command.y, ctx.camera);
+            if (object && scene.visit(object)) done.push("visit");
+          } else if (command.type === "hop") {
+            scene.travel.hop(command.x, command.y);
+            done.push("hop");
+          } else if (command.type === "zoom") {
+            scene.travel.zoomBy(command.by);
+            done.push("zoom");
+          } else scene.travel.home();
+        };
+        commands.forEach(run);
         scene?.move(dt, ctx.camera, events);
+        ctx.renderer.domElement.style.cursor = events.holding ? "grabbing" : events.near ? "pointer" : "grab";
+        if (events.space && Math.hypot(events.space.x, events.space.y) > 0.004) done.push("travel");
+        if (events.holding === "thing" && spin.speed > 0.4) done.push("spin");
+        if (events.zoom !== null && Math.abs(events.zoom - 1) > 0.1) done.push("zoom");
         if (grabbed) sound?.grab(grabbed.size, grabbed.pan);
         if (thrown) sound?.toss(thrown.force, thrown.pan);
         sound?.spin(spin.speed, spin.pan, dt);
       }
       if (ctx) sound?.update(dt, ctx.camera, presence * presence * (3 - 2 * presence));
+      return done;
     },
 
     resize(size) {
-      scene?.fit(physicalScreenCm(size).width);
+      const screen = physicalScreenCm(size);
+      scene?.fit(screen.width, screen.height);
     },
 
     dispose() {
@@ -579,6 +612,7 @@ export const createSpaceWorld = (): SceneModule => {
       grab?.dispose();
       grabSwitch?.dispose();
       ctx?.setBloom(null);
+      if (ctx) ctx.renderer.domElement.style.cursor = "";
       scene = sound = grab = grabSwitch = ctx = null;
     },
   };

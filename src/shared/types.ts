@@ -5,7 +5,6 @@ export type TrackerStatus =
   | "initializing"
   | "tracking"
   | "no-face"
-  | "multi-face"
   | "permission-denied"
   | "error";
 
@@ -26,13 +25,27 @@ export interface HandPose {
   seen: boolean;
 }
 
+/** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
+export type Command =
+  | { type: "visit"; x: number; y: number }
+  | { type: "hop"; x: number; y: number }
+  | { type: "zoom"; by: number }
+  | { type: "home" };
+
 export interface FrameState {
   rawHeadPose: HeadPose | null;
   headPose: HeadPose | null;
   trackerStatus: TrackerStatus;
   /** Up to two hands; each keeps its place while it stays in view. */
   hands?: Array<HandPose | null>;
+  /** The hands are really a mouse or fingers on the screen. */
+  pointer?: boolean;
+  /** Someone is using the mouse, screen or keyboard, even if the camera sees nobody. */
+  active?: boolean;
+  commands?: Command[];
 }
+
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop";
 
 export interface ViewportSize {
   width: number;
@@ -70,7 +83,8 @@ export interface AppContext {
 
 export interface SceneModule {
   init(ctx: AppContext): void;
-  update(dt: number, frameState: FrameState): void;
+  /** Returns what the player just managed to do, so hints can stop explaining it. */
+  update(dt: number, frameState: FrameState): Skill[] | void;
   resize(size: ViewportSize): void;
   dispose(): void;
 }

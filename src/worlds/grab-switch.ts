@@ -1,6 +1,7 @@
+import { recall, remember } from "../shared/memory";
 import type { GrabMode } from "./gestures";
 
-const STORAGE_KEY = "funsies:grab-mode";
+const STORAGE_KEY = "grab-mode";
 
 const LABELS: Record<GrabMode, string> = {
   hold: "Pinch and hold",
@@ -9,12 +10,7 @@ const LABELS: Record<GrabMode, string> = {
 
 /** The button (and G key) that chooses how pinching works, remembered between visits. */
 export const createGrabSwitch = () => {
-  let mode: GrabMode = "hold";
-  try {
-    if (localStorage.getItem(STORAGE_KEY) === "click") mode = "click";
-  } catch {
-    // Storage can be blocked; the choice then lasts until you leave.
-  }
+  let mode: GrabMode = recall(STORAGE_KEY) === "click" ? "click" : "hold";
 
   const button = document.createElement("button");
   button.type = "button";
@@ -30,11 +26,7 @@ export const createGrabSwitch = () => {
   const toggle = (): void => {
     mode = mode === "hold" ? "click" : "hold";
     show();
-    try {
-      localStorage.setItem(STORAGE_KEY, mode);
-    } catch {
-      // As above.
-    }
+    remember(STORAGE_KEY, mode);
   };
   const onKey = (event: KeyboardEvent): void => {
     if (event.key.toLowerCase() === "g" && !event.repeat && !event.metaKey && !event.ctrlKey) toggle();

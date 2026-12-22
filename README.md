@@ -6,7 +6,7 @@ Head-tracked 3D in the browser. Your webcam follows where your head is, and the 
 
 - **Tracking:** MediaPipe Face Landmarker finds your face in each webcam frame, and the app estimates where your head is in front of the screen.
 - **Projection:** Three.js moves the camera to match your head and skews the projection (an off-axis frustum) every frame, so the edges of the screen stay fixed like a window frame.
-- **One viewer:** the illusion only works for one point of view. With no face, or two faces, in frame, the scene stops following and the overlay says `no-face` or `multi-face`.
+- **One viewer:** the illusion only works for one point of view. With several people in frame, it follows one of them. With nobody there, it stops following and rests.
 
 Tracking runs in the browser and the webcam video is not sent anywhere. The only outside requests are for the MediaPipe WASM files (jsDelivr) and the face and hand models (Google Cloud Storage).
 
@@ -71,7 +71,9 @@ pnpm preview
 - `src/worlds/space.ts` — the space world, a shallow box behind the screen
 - `src/worlds/space-look.ts` — how space is painted: planet air and clouds, the Sun, rock, the Milky Way
 - `src/worlds/space-sights.ts` — stars, Io and Europa, the comet, black hole, galaxy and shooting stars
-- `src/core/space-sound.ts` — generated sound for space, driven by head movement
+- `src/core/space-sound.ts` — generated sound for space, driven by head movement; phones get a lighter version
+- `src/core/pointer.ts` — mouse, touch and keyboard, which take hold of things by the same rules as hands
+- `src/ui/hints.ts`, `src/ui/controls.ts` — short tips that stop once you know them, and the corner buttons
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay
 
@@ -82,7 +84,7 @@ rectangle centred on the origin, and scenes live mostly behind it (z < 0). Every
 the camera is placed at the head's physical position and the frustum is skewed
 so the near plane maps exactly onto the screen rectangle. The physical viewport
 size is known for MacBook Pro screens and otherwise assumes 96 CSS px/inch (set
-`?screencm=<screen width>` to correct it). Up/down arrows or `?strength=` change
+`?screencm=<screen width>` to correct it). `[` and `]` or `?strength=` change
 how strongly the view reacts (1 = physically exact). The tracker calibrates its neutral
 pose over the first ~0.7s of stable tracking, so sit naturally when granting
 camera access.
@@ -102,9 +104,9 @@ in/out) — useful for testing the projection without a webcam.
 4. Verify no-face behavior:
    - leave frame
    - overlay status changes to `no-face`
-5. Verify multi-face lock:
-   - show two faces in frame
-   - overlay status changes to `multi-face`
+5. Verify mouse, keyboard and touch:
+   - drag space, click a planet, scroll, press the arrow keys
+   - hand markers disappear while you use the mouse and come back after
 6. Verify resize resilience:
    - resize browser window
    - canvas remains stable and rendering continues

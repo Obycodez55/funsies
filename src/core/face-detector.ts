@@ -32,7 +32,8 @@ export const createFaceDetector = async (inWorker: boolean): Promise<DetectFace>
     // there drops from 30 readings a second to 20.
     baseOptions: { modelAssetPath: FACE_LANDMARKER_MODEL, delegate: "CPU" },
     runningMode: "VIDEO",
-    numFaces: 2,
+    // Asking for two would search the whole picture again on every frame.
+    numFaces: 1,
   });
 
   return (frame, timestampMs) => {

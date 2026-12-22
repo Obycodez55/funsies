@@ -1,5 +1,6 @@
 import { Vector3, type Object3D, type PerspectiveCamera } from "three";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
+import { IS_TOUCH } from "../shared/device";
 import { clamp } from "../shared/math";
 
 /**
@@ -29,9 +30,13 @@ const PLANET_NOTES = [146.83, 220, 277.18, 329.63, 369.99, 440, 493.88, 554.37];
 const STRING_SPACING = 3;
 const MASTER_LEVEL = 0.8;
 const REVERB_SECONDS = 4.5;
+/** The echo is most of the work; a long one makes phones miss their deadline and crackle. */
+const LIGHT_REVERB_SECONDS = 1.4;
+/** Steering the sound more often than this can't be heard, and piles up work. */
+const UPDATE_SECONDS = 1 / 30;
 
 /** The engine, on any audio context so it can also be rendered to a file. */
-export const createSoundEngine = (context: BaseAudioContext, { planets, hero, rocks }: SoundPlaces) => {
+export const createSoundEngine = (context: BaseAudioContext, { planets, hero, rocks }: SoundPlaces, light = false) => {
   const rate = context.sampleRate;
   const gain = (level: number, to: AudioNode): GainNode => {
     const node = context.createGain();
@@ -57,7 +62,7 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
   const master = gain(0, limiter);
 
   const reverb = context.createConvolver();
-  const impulse = context.createBuffer(2, rate * REVERB_SECONDS, rate);
+  const impulse = context.createBuffer(2, rate * (light ? LIGHT_REVERB_SECONDS : REVERB_SECONDS), rate);
   for (let channel = 0; channel < 2; channel++) {
     const data = impulse.getChannelData(channel);
     let smooth = 0;
@@ -97,7 +102,7 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
     pan.pan.value = (i % 2 ? 1 : -1) * i * 0.13;
     pan.connect(chordFilter);
     const level = gain(0, pan);
-    for (const cents of [-6, 5]) {
+    for (const cents of light ? [0] : [-6, 5]) {
       const osc = oscillator("sawtooth", frequency, level);
       osc.detune.value = cents;
       sources.push(osc);
@@ -217,7 +222,7 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
       if (dt <= 0) return;
       time += dt;
       const now = context.currentTime;
-      master.gain.setTargetAtTime(MASTER_LEVEL * presence, now, 0.1);
+      master.gain.setTargetAtTime(MASTER_LEVEL * (light ? 1.6 : 1) * presence, now, 0.1);
 
       const { x, z } = camera.position;
       const speed = Math.abs(x - lastX) / dt;
@@ -269,43 +274,87 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
   };
 };
 
-/** Plays the engine live, from the first key press or click browsers insist on. */
+/** How long the invitation to turn sound on stays up. */
+const HINT_MS = 9000;
+
+/** Plays the engine live, from the first key press or tap browsers insist on. */
 export const createSpaceSound = (places: SoundPlaces) => {
-  const context = new AudioContext();
-  const engine = createSoundEngine(context, places);
+  let context: AudioContext | null = null;
+  let engine: ReturnType<typeof createSoundEngine> | null = null;
+  let since = 0;
+  let resting = false;
 
   const hint = document.createElement("div");
-  hint.className = "sound-hint";
-  hint.textContent = "Press any key for sound";
+  hint.className = "sound-hint visible";
+  hint.textContent = IS_TOUCH ? "Tap for sound" : "Click or press a key for sound";
   document.body.appendChild(hint);
-  const showHint = (): void => void hint.classList.toggle("visible", context.state === "suspended");
-  context.addEventListener("statechange", showHint);
-  showHint();
+  const hideHint = (): void => hint.classList.remove("visible");
+  const hintTimer = window.setTimeout(hideHint, HINT_MS);
 
-  const unlock = (): void => void context.resume();
-  window.addEventListener("keydown", unlock);
-  window.addEventListener("pointerdown", unlock);
+  const close = (): void => {
+    engine?.dispose();
+    void context?.close();
+    engine = context = null;
+  };
+  const open = (): void => {
+    // Phones get a bigger buffer: a moment's delay is far less noticeable than crackling.
+    context = new AudioContext({ latencyHint: IS_TOUCH ? "playback" : "interactive" });
+    engine = createSoundEngine(context, places, IS_TOUCH);
+  };
+  const unlock = (): void => {
+    if (!context) open();
+    if (!resting && context!.state !== "running") void context!.resume();
+    hideHint();
+  };
+  const onVisibility = (): void => {
+    if (document.hidden) void context?.suspend();
+    else if (!resting) void context?.resume();
+  };
+  // Phones only accept the end of a touch, not the start.
+  const gestures = ["keydown", "pointerdown", "pointerup"] as const;
+  for (const type of gestures) window.addEventListener(type, unlock);
+  document.addEventListener("visibilitychange", onVisibility);
+
+  const playing = (): boolean => context?.state === "running";
 
   return {
+    /**
+     * Turning the camera on can change how a phone plays sound, which garbles
+     * anything already running. Start again on the new settings.
+     */
+    cameraSettled(): void {
+      if (!IS_TOUCH || !context) return;
+      close();
+      open();
+      void context!.resume();
+    },
     update(dt: number, camera: PerspectiveCamera, presence: number): void {
-      if (context.state === "running") engine.update(dt, camera, presence);
+      if (!context) return;
+      // Nobody listening: stop working altogether, not just quietly.
+      if (resting !== (presence === 0)) {
+        resting = presence === 0;
+        void (resting ? context.suspend() : context.resume());
+      }
+      since += dt;
+      if (since < UPDATE_SECONDS || !playing()) return;
+      engine!.update(since, camera, presence);
+      since = 0;
     },
     grab(sizeCm: number, pan: number): void {
-      if (context.state === "running") engine.grab(sizeCm, pan);
+      if (playing()) engine!.grab(sizeCm, pan);
     },
     toss(force: number, pan: number): void {
-      if (context.state === "running") engine.toss(force, pan);
+      if (playing()) engine!.toss(force, pan);
     },
     spin(speed: number, pan: number, dt: number): void {
-      if (context.state === "running") engine.spin(speed, pan, dt);
+      if (playing()) engine!.spin(speed, pan, dt);
     },
     dispose(): void {
-      window.removeEventListener("keydown", unlock);
-      window.removeEventListener("pointerdown", unlock);
-      context.removeEventListener("statechange", showHint);
+      window.clearTimeout(hintTimer);
+      for (const type of gestures) window.removeEventListener(type, unlock);
+      document.removeEventListener("visibilitychange", onVisibility);
       hint.remove();
-      engine.dispose();
-      void context.close();
+      close();
     },
   };
 };

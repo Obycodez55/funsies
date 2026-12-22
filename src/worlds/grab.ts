@@ -1,5 +1,6 @@
 import { Quaternion, Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera } from "three";
 import { clamp } from "../shared/math";
+import { recall, remember } from "../shared/memory";
 import type { HandPose } from "../shared/types";
 import { createGestures, type GrabMode } from "./gestures";
 
@@ -23,6 +24,9 @@ const DRAG = 0.35;
 const RETURN_AFTER_SECONDS = 2.5;
 const RETURN_RAMP_SECONDS = 4;
 const RETURN_STIFFNESS = 0.9;
+
+/** A label under your hand goes away after this long, whether or not you followed it. */
+const LABEL_SECONDS = 7;
 
 export interface Grabbable {
   object: Object3D;
@@ -49,6 +53,10 @@ export interface GrabEvents {
   zoom: number | null;
   /** A second hand joined in: whatever was moving under the first should stop. */
   interrupted: boolean;
+  /** Something is within reach. */
+  near: boolean;
+  /** Holding a thing, or space itself. */
+  holding: "thing" | "space" | null;
 }
 
 /**
@@ -90,8 +98,15 @@ export const createGrab = (grabbables: Grabbable[]) => {
   let wasHolding = false;
   const ray = new Raycaster();
   const rayPoint = new Vector2();
-  /** What to tell you, until you have done each once. */
-  const hints = { thing: "Pinch to grab", space: "Pinch and drag to move space", zoom: "Pinch with both hands to zoom", drop: "Pinch again to let go" };
+  /** What to tell you, until you have done each once, on any visit. */
+  const hints: Record<string, string> = { thing: "Pinch to grab", space: "Pinch and drag to move space", zoom: "Pinch with both hands to zoom", drop: "Pinch again to let go" };
+  const labelTime: Record<string, number> = {};
+  for (const id in hints) if (recall(`hand-${id}`)) hints[id] = "";
+  const learn = (id: string): void => {
+    if (!hints[id]) return;
+    hints[id] = "";
+    remember(`hand-${id}`, "1");
+  };
 
   const locate = (item: Item, camera: PerspectiveCamera): void => {
     item.object.getWorldPosition(at).sub(camera.position);
@@ -148,11 +163,20 @@ export const createGrab = (grabbables: Grabbable[]) => {
   };
 
   return {
-    update(dt: number, camera: PerspectiveCamera, poses: ReadonlyArray<HandPose | null>, mode: GrabMode): GrabEvents {
+    /** What is at a point on the screen, from -1 to 1. */
+    at(x: number, y: number, camera: PerspectiveCamera): Object3D | null {
+      for (const item of items) locate(item, camera);
+      return pick({ x, y }, window.innerWidth / window.innerHeight, camera)?.object ?? null;
+    },
+
+    update(
+      dt: number, camera: PerspectiveCamera, poses: ReadonlyArray<HandPose | null>, mode: GrabMode, pointer: boolean,
+    ): GrabEvents {
       const aspect = window.innerWidth / window.innerHeight;
       const { hands, hand, active, holding, carrying, interrupted, zoom } = gestures.update(dt, poses, aspect, mode);
       const events: GrabEvents = {
         spin: { speed: 0, pan: 0 }, grabbed: null, thrown: null, space: null, zoom, interrupted,
+        near: false, holding: null,
       };
       const { stepX, stepY } = hand ?? { stepX: 0, stepY: 0 };
       let near: Item | null = null;
@@ -173,7 +197,7 @@ export const createGrab = (grabbables: Grabbable[]) => {
           if (held.spin.length() < NUDGE_SPIN) held.spin.set(0, 0, 0);
           if (held.velocity.length() < NUDGE_THROW) held.velocity.set(0, 0, 0);
         }
-        if (wasHolding && mode === "click") hints.drop = "";
+        if (wasHolding && mode === "click") learn("drop");
         held = null;
         holdingSpace = false;
       } else if (!wasHolding) {
@@ -221,11 +245,15 @@ export const createGrab = (grabbables: Grabbable[]) => {
         if (!item.loose && speed > events.spin.speed) events.spin = { speed, pan: item.x };
       }
 
-      if (held) hints.thing = "";
-      if (holdingSpace) hints.space = "";
-      if (zoom !== null && Math.abs(zoom - 1) > 0.1) hints.zoom = "";
+      events.near = near !== null;
+      events.holding = held ? "thing" : holdingSpace ? "space" : null;
+      if (!pointer) {
+        if (held) learn("thing");
+        if (holdingSpace) learn("space");
+        if (zoom !== null && Math.abs(zoom - 1) > 0.1) learn("zoom");
+      }
       cursors.forEach((cursor, i) => {
-        const at = hands[i];
+        const at = pointer ? null : hands[i];
         const pointing = i === active && hand !== null;
         cursor.classList.toggle("visible", !!at);
         cursor.classList.toggle("near", pointing && near !== null && !held);
@@ -234,7 +262,9 @@ export const createGrab = (grabbables: Grabbable[]) => {
         if (at) {
           cursor.style.translate = `${((at.x + 1) / 2) * window.innerWidth}px ${((1 - at.y) / 2) * window.innerHeight}px`;
         }
-        const hint = i !== active ? hints.zoom : carrying ? hints.drop : near ? hints.thing : hints.space;
+        const id = i !== active ? "zoom" : carrying ? "drop" : near ? "thing" : "space";
+        if (at && hints[id]) labelTime[id] = (labelTime[id] ?? 0) + dt;
+        const hint = (labelTime[id] ?? 0) < LABEL_SECONDS ? hints[id]! : "";
         if (cursor.dataset.hint !== hint) cursor.dataset.hint = hint;
       });
 

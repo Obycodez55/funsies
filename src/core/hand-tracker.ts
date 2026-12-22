@@ -14,6 +14,12 @@ const LOST_GRACE_MS = 250;
 /** Two sightings closer than this, as a share of the frame, are one hand seen twice. */
 const SAME_HAND = 0.06;
 
+/** With no hand up, glance this often. Searching is the most work of all. */
+const GLANCE_MS = 170;
+const GLANCE_AFTER_MS = 1000;
+/** Always rest a little between readings, however slow the device. */
+const REST_FACTOR = 1.3;
+
 interface Slot {
   hand: HandPose | null;
   lastSeen: number;
@@ -35,12 +41,17 @@ export class HandTracker {
   private reading = false;
   private lastVideoTime = -1;
   private stopped = false;
+  private starting = false;
+  private paused = false;
+  private nextReadAt = 0;
 
   readonly diagnostics = { readings: 0, detectMs: 0, gap: 1 };
 
   async start(video: HTMLVideoElement): Promise<void> {
     // Unlike faces, there is no fallback on the page: hands are a bonus, and
     // not worth making the picture stutter for.
+    if (this.starting) return;
+    this.starting = true;
     const vision = await startVisionWorker("hand");
     if (this.stopped) return vision.close();
     this.vision = vision;
@@ -49,6 +60,13 @@ export class HandTracker {
       void this.processFrame(video);
     };
     this.rafId = window.requestAnimationFrame(tick);
+  }
+
+  /** Stop looking for a while, without unloading anything. */
+  setPaused(paused: boolean): void {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    if (paused) for (const slot of this.slots) slot.hand = null;
   }
 
   getHands(): Array<HandPose | null> {
@@ -64,6 +82,7 @@ export class HandTracker {
   }
 
   private async processFrame(video: HTMLVideoElement): Promise<void> {
+    if (this.paused || performance.now() < this.nextReadAt) return;
     if (!this.vision || this.reading || video.readyState < 2 || video.currentTime === this.lastVideoTime) return;
     this.reading = true;
     this.lastVideoTime = video.currentTime;
@@ -73,7 +92,10 @@ export class HandTracker {
       this.diagnostics.readings += 1;
       this.diagnostics.detectMs = detectMs;
       this.diagnostics.gap = hands[0]?.gap ?? 1;
-      this.updateHands(hands, capturedAt);
+      if (!this.paused) this.updateHands(hands, capturedAt);
+      const lastSeen = Math.max(...this.slots.map((slot) => slot.lastSeen));
+      const glancing = capturedAt - lastSeen > GLANCE_AFTER_MS;
+      this.nextReadAt = capturedAt + Math.max(glancing ? GLANCE_MS : 0, detectMs * REST_FACTOR);
       this.reading = false;
     } catch (error) {
       if (this.stopped) return;

@@ -12,10 +12,13 @@ import { createRendererRuntime } from "./core/renderer";
 import { HandTracker } from "./core/hand-tracker";
 import { HeadTracker } from "./core/tracker";
 import { createWindowCamera } from "./core/camera";
+import { createPointerControl } from "./core/pointer";
 import { createTestWorld } from "./worlds/test-world";
 import { createSpaceWorld } from "./worlds/space";
+import { createControls } from "./ui/controls";
+import { createHints } from "./ui/hints";
 import { createOverlay } from "./ui/overlay";
-import type { FrameState, HandPose, SceneModule } from "./shared/types";
+import type { FrameState, HandPose, HeadPose, SceneModule, Skill } from "./shared/types";
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
 if (!appRoot) {
@@ -117,7 +120,7 @@ let world = worldFactory[activeMode]();
 world.init(runtime.ctx);
 world.resize(runtime.size);
 
-// ─── Strength (up/down arrows, or ?strength=) ─────────────────────────────────
+// ─── Strength ([ and ] keys, or ?strength=) ─────────────────────────────────
 
 let strength = clamp(Number(urlParams.get("strength")) || 1.4, 0.4, 3);
 const strengthLabel = document.createElement("div");
@@ -142,14 +145,99 @@ if (import.meta.env.DEV && urlParams.get("measure") === "1") {
   });
 }
 
+// ─── Mouse, fingers and keyboard ─────────────────────────────────────────────
+
+const pointer = mouseSim ? null : createPointerControl(runtime.ctx.renderer.domElement);
+const startHands = async (): Promise<void> => {
+  try {
+    if (tracker.video) await handTracker.start(tracker.video);
+  } catch (error) {
+    console.warn("Hands are unavailable; everything else still works.", error);
+  }
+};
+const controls = mouseSim ? null : createControls(appRoot, (on) => {
+  if (on) void startHands();
+});
+const hints = mouseSim ? null : createHints(appRoot);
+
+/** Your hands get the controls back this long after you last moved the mouse. */
+const POINTER_SECONDS = 2.5;
+/** With no face and no input for this long, nobody is there. */
+const AWAY_SECONDS = 8;
+let usingPointer = false;
+let handsSeenAt = -Infinity;
+
+/** Without a face to follow yet, the mouse looks around instead. */
+const lookPose = (state: FrameState): HeadPose | null => {
+  const look = pointer?.look();
+  const waiting = state.trackerStatus !== "tracking" && state.trackerStatus !== "no-face";
+  return waiting && look
+    ? { x: look.x * 9, y: look.y * 5.5, z: DEFAULT_HEAD_Z_CM, confidence: 1, faceCount: 0 }
+    : null;
+};
+
+const readInput = (): FrameState => {
+  if (!pointer) return mouseSim!.getFrameState();
+  const state = tracker.getFrameState();
+  const hands = handTracker.getHands();
+  if (hands.some(Boolean)) handsSeenAt = performance.now();
+  // A hand mid-pinch isn't interrupted by a nudged mouse, but a click always wins.
+  const pinching = hands.some((hand) => hand?.pinching);
+  const pointerIdle = pointer.pointerIdleFor();
+  const pointing = pointerIdle === 0 || (pointerIdle < POINTER_SECONDS && !pinching);
+  const switched = pointing !== usingPointer;
+  usingPointer = pointing;
+  return {
+    ...state,
+    headPose: state.headPose ?? lookPose(state),
+    // An empty moment in between, so nothing leaps from your hand to the mouse.
+    hands: switched ? [] : pointing ? pointer.hands() : hands,
+    pointer: pointing,
+    active: pointer.idleFor() < AWAY_SECONDS,
+    commands: pointer.takeCommands(),
+  };
+};
+
+// ─── Pace: work only as hard as what is happening needs ──────────────────────
+
+/** Moving things need every frame; a slow drift looks the same at half as many. */
+const PACE = { moving: 60, calm: 30, away: 12 };
+const MOVING_CM_PER_SECOND = 2.5;
+const STAY_LIVELY_SECONDS = 0.8;
+let livelyFor = 0;
+let absentFor = 0;
+let lastEye = { x: 0, y: 0, z: 0 };
+let lookedFor = 0;
+
+const setPace = (dt: number, state: FrameState): void => {
+  if (dt <= 0) return;
+  const { x, y, z } = runtime.ctx.camera.position;
+  const speed = Math.hypot(x - lastEye.x, y - lastEye.y, z - lastEye.z) / dt;
+  lastEye = { x, y, z };
+  if (state.trackerStatus === "tracking" && speed > 8) lookedFor += dt;
+  const inputIdle = pointer?.idleFor() ?? 0;
+  const handsIdle = (performance.now() - handsSeenAt) / 1000;
+  const lively = speed > MOVING_CM_PER_SECOND || inputIdle < 2 || handsIdle < 2;
+  livelyFor = lively ? STAY_LIVELY_SECONDS : livelyFor - dt;
+  absentFor = state.trackerStatus === "no-face" ? absentFor + dt : 0;
+  const away = absentFor > AWAY_SECONDS && inputIdle > AWAY_SECONDS;
+  tracker.calm = livelyFor <= 0;
+  runtime.setPace(away ? PACE.away : livelyFor > 0 ? PACE.moving : PACE.calm);
+  // No point looking for hands with nobody there, or while you use the mouse.
+  handTracker.setPaused(!controls?.hands || absentFor > 2 || inputIdle < POINTER_SECONDS);
+};
+
 let fps = 0;
 runtime.setFrameHandler((dt) => {
-  const frameState = mouseSim
-    ? mouseSim.getFrameState()
-    : { ...tracker.getFrameState(), hands: handTracker.getHands() };
+  const frameState = readInput();
 
   placeCamera(runtime.ctx.camera, frameState.headPose, runtime.size, strength, dt);
-  world.update(dt, frameState);
+  setPace(dt, frameState);
+  const done: Skill[] = world.update(dt, frameState) ?? [];
+  if (lookedFor > 0.6) done.push("look");
+  if (activeMode === APP_MODE.SPACE) {
+    hints?.update(dt, done, pointer!.idleFor(), frameState.trackerStatus === "tracking", overlay.busy || frameState.trackerStatus === "no-face");
+  }
   fps = dt > 0 ? 1 / dt : fps;
   overlay.update(frameState, fps);
   measurement?.update(dt, frameState);
@@ -165,14 +253,13 @@ const switchWorld = (nextMode: AppMode): void => {
 };
 
 const handleKeySwitch = (event: KeyboardEvent): void => {
+  if (event.metaKey || event.ctrlKey) return;
   const key = event.key.toLowerCase();
   if (key === "s") switchWorld(APP_MODE.SPACE);
   else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
   else if (key === "d") overlay.toggleDebug();
-  else if (key === "arrowup" || key === "arrowdown") {
-    event.preventDefault();
-    changeStrength(key === "arrowup" ? 0.2 : -0.2);
-  }
+  else if (key === "[") changeStrength(-0.2);
+  else if (key === "]") changeStrength(0.2);
 };
 
 const handleResize = (): void => {
@@ -190,14 +277,9 @@ const boot = async (): Promise<void> => {
       await tracker.start();
     } catch (error) {
       console.error(error);
-      console.info("Tip: append ?sim=mouse to drive the head pose with the pointer.");
       return;
     }
-    try {
-      if (tracker.video) await handTracker.start(tracker.video);
-    } catch (error) {
-      console.warn("Hands are unavailable; looking around still works.", error);
-    }
+    if (controls?.hands) await startHands();
   }
 };
 
@@ -207,6 +289,9 @@ window.addEventListener("beforeunload", () => {
   runtime.stop();
   world.dispose();
   overlay.destroy();
+  pointer?.dispose();
+  controls?.destroy();
+  hints?.destroy();
   handTracker.dispose();
   tracker.dispose();
   window.removeEventListener("keydown", handleKeySwitch);

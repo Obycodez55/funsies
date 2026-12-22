@@ -9,6 +9,7 @@ import {
 } from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { createBloom } from "./bloom";
+import { IS_TOUCH } from "../shared/device";
 import { defaultGradeProfile } from "../shared/postfx";
 import type { AppContext, ViewportSize } from "../shared/types";
 
@@ -72,12 +73,20 @@ const FinishShader = {
   `,
 };
 
+/**
+ * The most pixels to draw. Beyond this a denser screen looks no better in motion
+ * but costs heat: a full-size retina laptop would draw nearly twice as many.
+ */
+const MAX_PIXELS = IS_TOUCH ? 1_100_000 : 3_000_000;
+
 export interface RendererRuntime {
   ctx: AppContext;
   size: ViewportSize;
   /** Main-thread time spent on the last frame (update + draw calls). */
   stats: { cpuMs: number };
   setFrameHandler(handler: (dt: number) => void): void;
+  /** Most frames to draw a second. Fast screens ask for twice what anyone needs. */
+  setPace(fps: number): void;
   resize(): void;
   /** Render exactly one frame with a fixed timestep (offline capture). */
   renderOnce(dt: number): void;
@@ -129,12 +138,14 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     dpr: 1,
   };
 
-  // Resolution governor: start sharp, step down if the machine can't hold ~50fps.
+  let pace = 60;
+
+  // Resolution governor: start sharp, step down if the machine can't hold ~45fps.
   let maxDpr = 2;
   let slowTime = 0;
   const governResolution = (dt: number): void => {
-    if (dt <= 0 || dt > 0.25) return; // tab was hidden, or first frame
-    slowTime = dt > 1 / 48 ? slowTime + dt : Math.max(0, slowTime - dt * 2);
+    if (dt <= 0 || dt > 0.25 || pace < 60) return; // tab was hidden, first frame, or resting
+    slowTime = dt > 1 / 43 ? slowTime + dt : Math.max(0, slowTime - dt * 2);
     if (slowTime > 1.5 && size.dpr > 1) {
       maxDpr = Math.max(1, size.dpr - 0.25);
       slowTime = 0;
@@ -145,7 +156,11 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const syncSize = (): void => {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const dpr = Math.min(
+      window.devicePixelRatio || 1,
+      maxDpr,
+      Math.max(1, Math.sqrt(MAX_PIXELS / Math.max(width * height, 1))),
+    );
 
     size.width = width;
     size.height = height;
@@ -161,6 +176,11 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   const loop = (ts: number): void => {
+    // The margin lets a screen refresh that is a touch early still count.
+    if (lastTs !== 0 && ts - lastTs < 800 / pace) {
+      rafId = window.requestAnimationFrame(loop);
+      return;
+    }
     const dt = lastTs === 0 ? 0 : (ts - lastTs) / 1000;
     lastTs = ts;
     governResolution(dt);
@@ -208,6 +228,9 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     stats,
     setFrameHandler(handler) {
       frameHandler = handler;
+    },
+    setPace(fps) {
+      pace = fps;
     },
     resize() {
       syncSize();

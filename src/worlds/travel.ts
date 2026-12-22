@@ -76,6 +76,38 @@ export const createTravel = (stops: Spot[], start: Spot) => {
       if (Math.abs(zoomTarget - zoom) < 0.0005) zoom = zoomTarget;
     },
 
+    visit(stop: Spot): void {
+      target = stop;
+    },
+
+    /** Go to the nearest stop in a direction. Counts from where you are heading, so presses add up. */
+    hop(x: number, y: number): void {
+      let best: Spot | null = null;
+      let bestCost = Infinity;
+      for (const stop of stops) {
+        const dx = stop.x - target.x;
+        const dy = stop.y - target.y;
+        const distance = Math.hypot(dx, dy);
+        const along = (dx * x + dy * y) / Math.max(distance, 0.001);
+        if (distance < 1 || along < 0.35) continue;
+        const cost = distance * (1 + 2 * (1 - along));
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = stop;
+        }
+      }
+      if (best) target = best;
+    },
+
+    home(): void {
+      target = start;
+      zoomTarget = 1;
+    },
+
+    zoomBy(factor: number): void {
+      zoomTarget = clamp(zoomTarget * factor, MIN_ZOOM, MAX_ZOOM);
+    },
+
     /** Forget any speed, so letting go now doesn't fling space away. */
     halt(): void {
       velocity.x = velocity.y = 0;
