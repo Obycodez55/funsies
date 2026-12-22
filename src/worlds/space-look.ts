@@ -402,10 +402,14 @@ export const dressRock = (material: MeshStandardMaterial, clock: Clock): void =>
       .replace("#include <common>", `#include <common>
 varying vec3 vStone;
 varying float vTone;
+varying float vHeat;
+#ifdef USE_INSTANCING
+  attribute float aHeat;
+#endif
 uniform float uTime;
 // Small rubble tumbles by itself; the big rocks are turned from outside.
 vec3 tumble(vec3 v, float seed) {
-  float angle = uTime * (0.12 + 0.35 * fract(seed * 5.7));
+  float angle = uTime * (0.2 + 0.8 * fract(seed * 5.7));
   vec3 axis = normalize(vec3(fract(seed * 3.1), fract(seed * 7.9), fract(seed * 11.3)) - 0.5 + 0.001);
   return v * cos(angle) + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1.0 - cos(angle));
 }`)
@@ -413,7 +417,7 @@ vec3 tumble(vec3 v, float seed) {
         "#include <beginnormal_vertex>",
         `#include <beginnormal_vertex>
         #ifdef USE_INSTANCING
-          float seed = fract(instanceMatrix[0].x * 71.3 + instanceMatrix[1].y * 37.1);
+          float seed = fract(float(gl_InstanceID) * 0.754877 + 0.31);
           objectNormal = tumble(objectNormal, seed);
         #endif`)
       .replace(
@@ -421,7 +425,9 @@ vec3 tumble(vec3 v, float seed) {
         `#include <begin_vertex>
         vStone = position;
         vTone = fract(modelMatrix[0].x * 7.3 + modelMatrix[1].y * 3.1);
+        vHeat = 0.0;
         #ifdef USE_INSTANCING
+          vHeat = aHeat;
           vTone = seed;
           transformed = tumble(transformed, seed);
         #endif
@@ -433,6 +439,7 @@ vec3 tumble(vec3 v, float seed) {
         `#include <common>
         varying vec3 vStone;
         varying float vTone;
+        varying float vHeat;
         ${noise(4)}
         float stoneHeight;`,
       )
@@ -450,7 +457,7 @@ vec3 tumble(vec3 v, float seed) {
         `,
       )
       // Light bounced off everything around, so no rock is ever a black hole.
-      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.12, 0.135, 0.17);")
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance += diffuseColor.rgb * vec3(0.12, 0.135, 0.17) + vec3(1.9, 0.5, 0.09) * vHeat * (0.35 + 1.3 * grit);")
       .replace(
         "#include <normal_fragment_maps>",
         `

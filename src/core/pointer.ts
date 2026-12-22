@@ -27,7 +27,6 @@ export const createPointerControl = (surface: HTMLElement) => {
   // A finger keeps its place in this list while it is down, as hands do.
   const presses: Array<Press | null> = [null, null];
   let hover: { x: number; y: number } | null = null;
-  let look: { x: number; y: number } | null = null;
   let commands: Command[] = [];
   let usedAt = -Infinity;
   let pointedAt = -Infinity;
@@ -56,9 +55,10 @@ export const createPointerControl = (surface: HTMLElement) => {
     const press = presses[slotOf(event)];
     if (event.pointerType === "mouse") {
       hover = { x: event.clientX, y: event.clientY };
-      if (!press) look = toScreen(event.clientX, event.clientY);
+      // Some clicks, such as Control-click, never say when the button comes up.
+      if (press && event.buttons === 0) presses[slotOf(event)] = null;
     }
-    if (!press) return;
+    if (!press || event.buttons === 0) return;
     press.x = event.clientX;
     press.y = event.clientY;
     if (Math.hypot(press.x - press.fromX, press.y - press.fromY) > CLICK_PX) press.moved = true;
@@ -116,8 +116,6 @@ export const createPointerControl = (surface: HTMLElement) => {
     idleFor: (): number => (performance.now() - usedAt) / 1000,
     /** Seconds since the mouse or a finger did; 0 while one is down. */
     pointerIdleFor: (): number => (presses.some(Boolean) ? 0 : (performance.now() - pointedAt) / 1000),
-    /** Where the mouse last was, for looking around without a camera. */
-    look: () => look,
 
     hands(): Array<HandPose | null> {
       const hands = presses.map((press): HandPose | null => {

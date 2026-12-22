@@ -4,6 +4,7 @@ import {
   CanvasTexture,
   DirectionalLight,
   DoubleSide,
+  Euler,
   Group,
   HemisphereLight,
   InstancedMesh,
@@ -14,6 +15,7 @@ import {
   Points,
   PointLight,
   PointsMaterial,
+  Quaternion,
   RingGeometry,
   SphereGeometry,
   SRGBColorSpace,
@@ -28,8 +30,9 @@ import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { clamp } from "../shared/math";
 import { spaceBloomProfile } from "../shared/postfx";
-import type { AppContext, Command, SceneModule, Skill } from "../shared/types";
+import type { AppContext, Command, HandPose, SceneModule, Skill } from "../shared/types";
 import { createGrab, type Grabbable, type GrabEvents } from "./grab";
+import { createBelt } from "./belt";
 import { createGrabSwitch } from "./grab-switch";
 import {
   createAtmosphere, createNebula, createSun, dressPlanet, dressRock, driftPoints, GALAXY_POLE, SUN_DIRECTION,
@@ -57,8 +60,11 @@ const halfViewAt = (z: number): { w: number; h: number } => {
   return { w: (DESIGN_WIDTH_CM / 2) * k, h: (DESIGN_HEIGHT_CM / 2) * k };
 };
 
-/** Cm a second. */
-const RUBBLE_DRIFT = 0.22;
+/** The real one takes 27 days. */
+const MOON_ROUND_SECONDS = 150;
+/** A swallowed rock is replaced after this long, and takes this long to grow into place. */
+const ROCK_GONE_SECONDS = 5;
+const ROCK_RETURN_SECONDS = 3;
 
 /** Seeded, so the arrangement is the same on every visit. */
 const createRandom = (seed: number) => (): number => {
@@ -153,7 +159,12 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     clouds: load("2k_earth_clouds.jpg"), lights: load("2k_earth_nightmap.jpg"),
   }, 0.4);
   const jupiter = addPlanet("2k_jupiter.jpg", 8, [-29, 12.5, -105], { haze: 0xd8b590, hazeAmount: 0.2, grain: 0.25, banded: true, flow: 0.0035 });
-  const moon = addPlanet("2k_moon.jpg", 0.9, [5.6, -2.6, -3], { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.2, 7);
+  // It goes round Earth: see "The Moon's path".
+  const moonMap = "2k_moon.jpg";
+  const moon = addPlanet(moonMap, 0.76, [0, 0, 0], { haze: 0x000000, hazeAmount: 0, grain: 0.16 }, 0.1, 2.6);
+  moon.material.color.setRGB(0.74, 0.76, 0.8);
+  moon.rotateY(-Math.PI / 2); // start with the face we know from the ground
+  spinning.pop(); // it only ever turns as fast as it goes round
   // Just out of sight until you move: right for Venus, down for Uranus.
   const venus = addPlanet("2k_venus_atmosphere.jpg", 2.6, [-39, -7, -80], { haze: 0xffd98f, hazeAmount: 0.55, grain: 0.16, banded: true, flow: 0.004 });
   const uranus = addPlanet("2k_uranus.jpg", 2.6, [7, 23, -75], { haze: 0xa8f0ee, hazeAmount: 0.45, grain: 0.08, banded: true });
@@ -173,10 +184,10 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     return [x * k, y * k, z];
   };
   const mercury = addPlanet("2k_mercury.jpg", 2, onMap(-23, 26, -70), { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.1, 7);
-  const addMoon = (kind: "ice" | "sulphur", at: [number, number, number]): Mesh => {
-    const moon = new Mesh(...own(sphere, new MeshStandardMaterial({ roughness: kind === "ice" ? 0.62 : 1 })));
+  const addMoon = (kind: "ice" | "sulphur" | "frost", at: [number, number, number], radius = 2.2) => {
+    const moon = new Mesh(...own(sphere, new MeshStandardMaterial({ roughness: kind === "sulphur" ? 1 : 0.62 })));
     paintMoon(moon.material, kind, clock);
-    moon.scale.setScalar(2.2);
+    moon.scale.setScalar(radius);
     moon.position.set(...at);
     spinning.push({ object: moon, axis: new Vector3(0, 1, 0), speed: 0.03 });
     group.add(moon);
@@ -184,6 +195,11 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   };
   const io = addMoon("sulphur", onMap(-41, 4, -72));
   const europa = addMoon("ice", onMap(-44, -15, -76));
+  // Saturn's own snowball, close to the glass.
+  const enceladus = addMoon("frost", [5.6, -2.6, -3], 0.9);
+  enceladus.material.bumpMap = moon.material.bumpMap;
+  enceladus.material.bumpScale = 5;
+  enceladus.castShadow = true;
   const addSight = ({ object, geometries: g, materials: m }: Sight, scale: number, at: [number, number, number]): Object3D => {
     geometries.push(...g);
     materials.push(...m);
@@ -192,7 +208,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     group.add(object);
     return object;
   };
-  const blackHole = addSight(createBlackHole(sphere, clock), 9, onMap(54, 6, -80));
+  const abyss = createBlackHole(sphere, clock);
+  const blackHole = addSight(abyss, 9, onMap(54, 6, -80));
   blackHole.rotation.set(0.2, 0, -0.32);
   const galaxy = addSight(createGalaxy(createRandom(11), clock), 9, onMap(30, -31, -100));
   galaxy.rotation.set(-0.95, 0.3, 0.2);
@@ -264,7 +281,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     spinning.push({
       object: rock,
       axis: new Vector3(range(-1, 1), range(-1, 1), range(-1, 1)).normalize(),
-      speed: range(0.01, 0.05) / Math.max(radius, 0.5),
+      speed: range(0.03, 0.14) / Math.max(radius, 0.5),
     });
     group.add(rock);
     allRocks.push(rock);
@@ -295,7 +312,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   // The floor: a stream of rubble running away from you underneath.
   const rubble = new InstancedMesh(...own(makeRock(20), rockMaterial), 700);
   const placer = new Object3D();
-  const rubbleHome: Vector3[] = [];
+  const rubbleEdges: number[] = [];
   for (let i = 0; i < rubble.count; i++) {
     const z = -4 - Math.pow(random(), 0.8) * 100;
     const view = halfViewAt(z);
@@ -308,7 +325,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     placer.scale.setScalar(0.1 + Math.pow(random(), 4) * 1.1);
     placer.updateMatrix();
     rubble.setMatrixAt(i, placer.matrix);
-    rubbleHome.push(placer.position.clone());
+    rubbleEdges.push(view.w * 1.3);
   }
   rubble.castShadow = rubble.receiveShadow = true;
   rubble.frustumCulled = false;
@@ -404,21 +421,23 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   };
   const saturnStop = { ...stop(saturnSystem, heroAt.x, heroAt.y, 1), awayZ: -75 };
   const sunStop = { ...stop(star.surface, -42, 24, 6), awayScale: 13 };
+  const earthStop = stop(earth, 17, 7, 5);
+  const holeStop = stop(blackHole, 54, 6, 14, -34);
   const stops = [
     saturnStop,
     stop(jupiter, -19, 8, 6.4, -32),
-    stop(earth, 17, 7, 5),
+    earthStop,
     stop(uranus, 6, 19, 4.6),
     stop(venus, -26, -7, 4.6),
     stop(neptune, -10, -15, 4.6),
-    stop(moon, 8, -12, 3.6),
+    stop(enceladus, 8, -12, 3.6),
     stop(mars, 24, -8, 4.2),
     sunStop,
     stop(mercury, -23, 26, 4.2),
     stop(io, -41, 4, 4.4),
     stop(europa, -44, -15, 4.4),
     stop(comet, 34, 24, 1.8),
-    stop(blackHole, 54, 6, 14, -34),
+    holeStop,
     stop(galaxy, 30, -31, 15, -40),
   ];
   const travel = createTravel(stops, heroAt);
@@ -459,39 +478,55 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     skyPivot.rotation.set(-movedY * 0.004, movedX * 0.004, 0);
   };
 
-  const moveRubble = (): void => {
-    const movedX = travel.at.x - heroAt.x;
-    // Going down, it must not climb over what you came to see.
-    const movedY = Math.max(travel.at.y - heroAt.y, -8);
-    // Room for a planet that has grown past the floor.
-    const floorDrop = Math.max(travel.zoom - 1, 0) * 4;
-    // The rubble slides along underneath drifting slowly even when you are still, and comes round again.
-    for (let i = 0; i < rubble.count; i++) {
-      const home = rubbleHome[i]!;
-      const edge = halfViewAt(home.z).w * 1.3;
-      const k = (DEFAULT_HEAD_Z_CM - home.z) / heroDistance;
-      const slid = home.x + (clock.value * RUBBLE_DRIFT - movedX) * k + edge;
-      rubble.instanceMatrix.array[i * 16 + 12] = slid - Math.floor(slid / (2 * edge)) * 2 * edge - edge;
-      rubble.instanceMatrix.array[i * 16 + 13] = home.y - (movedY * 0.2 + floorDrop) * k;
+  // ─── The Moon's path ────────────────────────────────────────────────────────
+  // Far closer than the real one, which would be off the screen. The path leans,
+  // so it passes over and under Earth more often than across it.
+  const moonOffset = new Vector3();
+  const moonPath = new Quaternion().setFromEuler(new Euler(0.42, 0, -0.2));
+  let moonAngle = -0.55;
+  const moveMoon = (dt: number): void => {
+    const turned = (dt * Math.PI * 2) / MOON_ROUND_SECONDS;
+    moonAngle += turned;
+    // One turn each time round, like the real one, unless you have spun it yourself.
+    moon.rotateY(turned);
+    const reach = earth.scale.x * 2.9;
+    moonOffset.set(Math.cos(moonAngle) * reach, 0, -Math.sin(moonAngle) * reach).applyQuaternion(moonPath);
+    moon.position.copy(earth.position).add(moonOffset);
+    moon.scale.setScalar(earth.scale.x * 0.273); // its real size next to Earth
+  };
+
+  const belt = createBelt(rubble, rubbleEdges, heroDistance, { object: blackHole, streaks: abyss.streaks, flare: abyss.flare });
+  /** Big rocks on their way into the black hole, or not yet back from it. */
+  const lost = new Map<Object3D, { home: Vector3; size: number; backIn: number }>();
+  const bringBack = (dt: number): void => {
+    for (const [rock, { home, size, backIn }] of lost) {
+      const left = backIn - dt;
+      lost.set(rock, { home, size, backIn: left });
+      if (left > 0) continue;
+      // It comes back small and far off, so it never pops into view.
+      const k = clamp(-left / ROCK_RETURN_SECONDS, 0, 1);
+      const eased = k * k * (3 - 2 * k);
+      rock.position.copy(home);
+      rock.scale.setScalar(Math.max(size * eased, 0.0001));
+      if (k === 1) lost.delete(rock);
     }
-    rubble.instanceMatrix.needsUpdate = true;
   };
 
   const places: SoundPlaces = {
-    planets: [jupiter, saturn, earth, uranus, venus, mars, neptune, moon],
+    planets: [jupiter, saturn, earth, uranus, venus, mars, neptune, enceladus],
     hero: saturn,
     rocks: nearRocks,
   };
 
-  const grabbables: Grabbable[] = [
+  const grabbables: Array<Grabbable & { home?: Vector3 }> = [
     { object: saturnSystem, loose: false, solid: saturn.scale.x, reach: 6, extra: ring },
-    ...[jupiter, earth, uranus, venus, mars, neptune, moon, star.surface, mercury, io, europa].map((object) => ({
+    ...[jupiter, earth, uranus, venus, mars, neptune, moon, enceladus, star.surface, mercury, io, europa].map((object) => ({
       object, loose: false, solid: 1, reach: 1.15,
     })),
     { object: nucleus, loose: false, solid: 1.2, reach: 3.5 },
     { object: blackHole, loose: false, solid: 0.45, reach: 0.75 },
     { object: galaxy, loose: false, solid: 0.35, reach: 0.6 },
-    ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15 })),
+    ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15, home: object.position.clone(), away: () => lost.has(object) })),
   ];
 
   return {
@@ -507,7 +542,21 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     visit(object: Object3D): boolean {
       const place = stops.find((s) => s.object === object || (object === nucleus && s.object === comet));
       if (place) travel.visit(place);
-      return place !== undefined;
+      else if (object === moon) travel.visit(earthStop);
+      return place !== undefined || object === moon;
+    },
+    /** The black hole is in the middle of the view. */
+    get atHole(): boolean {
+      return travel.nearness(holeStop) > 0.9;
+    },
+    blackHole,
+    feed: (): void => belt.feed(),
+    /** Let go of a big rock near the black hole, and it is gone. */
+    letGo(rock: Object3D): void {
+      if (travel.nearness(holeStop) < 0.6 || lost.has(rock)) return;
+      const home = grabbables.find((g) => g.object === rock)!.home!;
+      lost.set(rock, { home, size: rock.scale.x, backIn: Infinity });
+      belt.drop(rock, () => lost.set(rock, { ...lost.get(rock)!, backIn: ROCK_GONE_SECONDS }));
     },
     travel,
     update(dt: number): void {
@@ -515,8 +564,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       meteors.update(dt);
       for (const s of spinning) s.object.rotateOnAxis(s.axis, s.speed * dt);
     },
-    /** Pull space by a share of the screen, or zoom; left alone it glides to rest. */
-    move(dt: number, camera: PerspectiveCamera, { space: pull, zoom, interrupted }: GrabEvents): void {
+    /** Pull space by a share of the screen, or zoom; left alone it glides to rest. Returns the size of anything the black hole swallowed. */
+    move(dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null>, { space: pull, zoom, interrupted, held }: GrabEvents): number {
       const reach = heroDistance / group.scale.x / travel.zoom;
       if (interrupted) travel.halt();
       travel.updateZoom(dt, zoom);
@@ -526,7 +575,18 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
         seen: pull.seen,
       });
       arrange();
-      moveRubble();
+      moveMoon(dt);
+      bringBack(dt);
+      return belt.update(dt, {
+        camera,
+        hands,
+        movedX: travel.at.x - heroAt.x,
+        // Going down, the belt must not climb over what you came to see, and it
+        // makes room for a planet that has grown past it.
+        dropY: Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4,
+        hunger: travel.nearness(holeStop),
+        holdingHole: held === blackHole,
+      });
     },
     dispose(): void {
       group.removeFromParent();
@@ -580,7 +640,11 @@ export const createSpaceWorld = (): SceneModule => {
           if (!scene || !grab || !ctx) return;
           if (command.type === "visit") {
             const object = grab.at(command.x, command.y, ctx.camera);
-            if (object && scene.visit(object)) done.push("visit");
+            if (object === scene.blackHole && scene.atHole) {
+              scene.feed();
+              sound?.toss(0.7, 0);
+              done.push("feed");
+            } else if (object && scene.visit(object)) done.push("visit");
           } else if (command.type === "hop") {
             scene.travel.hop(command.x, command.y);
             done.push("hop");
@@ -590,7 +654,12 @@ export const createSpaceWorld = (): SceneModule => {
           } else scene.travel.home();
         };
         commands.forEach(run);
-        scene?.move(dt, ctx.camera, events);
+        if (thrown) scene?.letGo(thrown.object);
+        const swallowed = scene?.move(dt, ctx.camera, hands ?? [], events) ?? 0;
+        if (swallowed > 0.5) {
+          sound?.toss(1, 0);
+          sound?.grab(12, 0);
+        }
         ctx.renderer.domElement.style.cursor = events.holding ? "grabbing" : events.near ? "pointer" : "grab";
         if (events.space && Math.hypot(events.space.x, events.space.y) > 0.004) done.push("travel");
         if (events.holding === "thing" && spin.speed > 0.4) done.push("spin");
@@ -601,6 +670,10 @@ export const createSpaceWorld = (): SceneModule => {
       }
       if (ctx) sound?.update(dt, ctx.camera, presence * presence * (3 - 2 * presence));
       return done;
+    },
+
+    get offers() {
+      return scene?.atHole ? "feed" as const : null;
     },
 
     resize(size) {

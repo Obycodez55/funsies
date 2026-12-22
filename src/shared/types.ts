@@ -45,7 +45,7 @@ export interface FrameState {
   commands?: Command[];
 }
 
-export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop";
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed";
 
 export interface ViewportSize {
   width: number;
@@ -89,5 +89,7 @@ export interface SceneModule {
   /** Returns what the player just managed to do, so hints can stop explaining it. */
   update(dt: number, frameState: FrameState): Skill[] | void;
   resize(size: ViewportSize): void;
+  /** Something you can do right here that is worth a tip now. */
+  readonly offers?: Skill | null;
   dispose(): void;
 }

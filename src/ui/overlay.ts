@@ -57,14 +57,12 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
     if (frameState.trackerStatus !== "no-face") noFaceSince = 0;
     switch (frameState.trackerStatus) {
       case "permission-denied":
-        return IS_TOUCH
-          ? "No camera, so drag to explore. Allow it and reload to look around with your head."
-          : "No camera, so your mouse looks around. Allow it and reload to use your head.";
+        return "No camera, so drag to explore. Allow it and reload to look around with your head.";
       case "error":
-        return IS_TOUCH ? "Head tracking didn't start. Drag to explore." : "Head tracking didn't start. Your mouse looks around instead.";
+        return "Head tracking didn't start. Drag to explore.";
       case "idle":
       case "initializing":
-        return IS_TOUCH ? "Head tracking is loading. Drag to explore meanwhile." : "Head tracking is loading. Look around with your mouse meanwhile.";
+        return "Head tracking is loading. Drag to explore meanwhile.";
       case "no-face": {
         const now = performance.now();
         if (noFaceSince === 0) noFaceSince = now;

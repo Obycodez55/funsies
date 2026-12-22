@@ -192,18 +192,10 @@ const AWAY_SECONDS = 8;
 let usingPointer = false;
 let handsSeenAt = -Infinity;
 
-/** Without a face to follow yet, the mouse looks around instead. */
-const lookPose = (state: FrameState): HeadPose | null => {
-  const look = pointer?.look();
-  const waiting = state.trackerStatus !== "tracking" && state.trackerStatus !== "no-face";
-  return waiting && look
-    ? { x: look.x * 9, y: look.y * 5.5, z: DEFAULT_HEAD_Z_CM, confidence: 1, faceCount: 0 }
-    : null;
-};
-
 const readInput = (): FrameState => {
   if (!pointer) return mouseSim!.getFrameState();
   const state = tracker.getFrameState();
+  controls?.setCamera(state.trackerStatus !== "permission-denied" && state.trackerStatus !== "error");
   const hands = handTracker.getHands();
   if (hands.some(Boolean)) handsSeenAt = performance.now();
   // A hand mid-pinch isn't interrupted by a nudged mouse, but a click always wins.
@@ -214,7 +206,6 @@ const readInput = (): FrameState => {
   usingPointer = pointing;
   return {
     ...state,
-    headPose: state.headPose ?? lookPose(state),
     // An empty moment in between, so nothing leaps from your hand to the mouse.
     hands: switched ? [] : pointing ? pointer.hands() : hands,
     pointer: pointing,
@@ -261,7 +252,7 @@ runtime.setFrameHandler((dt) => {
   const done: Skill[] = world.update(dt, frameState) ?? [];
   if (lookedFor > 0.6) done.push("look");
   if (activeMode === APP_MODE.SPACE) {
-    hints?.update(dt, done, pointer!.idleFor(), frameState.trackerStatus === "tracking", overlay.busy || frameState.trackerStatus === "no-face");
+    hints?.update(dt, done, pointer!.idleFor(), frameState.trackerStatus === "tracking", overlay.busy || frameState.trackerStatus === "no-face", world.offers ?? null);
   }
   fps = dt > 0 ? 1 / dt : fps;
   overlay.update(frameState, fps);

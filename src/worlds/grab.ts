@@ -38,6 +38,8 @@ export interface Grabbable {
   reach: number;
   /** Rings and the like, which count only where you can see them. */
   extra?: Object3D;
+  /** It is out of your hands for now: falling into the black hole, or gone. */
+  away?: () => boolean;
 }
 
 export interface GrabEvents {
@@ -45,8 +47,10 @@ export interface GrabEvents {
   spin: { speed: number; pan: number };
   /** Set on the frame you take hold: the thing's size in cm. */
   grabbed: { size: number; pan: number } | null;
+  /** What you are holding. */
+  held: Object3D | null;
   /** Set on the frame you let go of something loose: how hard, 0 to 1. */
-  thrown: { force: number; pan: number } | null;
+  thrown: { object: Object3D; force: number; pan: number } | null;
   /** While you hold empty space: how far you pulled it this frame, in screen units. */
   space: { x: number; y: number; seen: boolean } | null;
   /** While both hands pinch: how much to zoom since they closed. */
@@ -125,7 +129,7 @@ export const createGrab = (grabbables: Grabbable[]) => {
     let beside: Item | null = null;
     let bestShare = 1;
     for (const item of items) {
-      if (item.distance <= 0) continue;
+      if (item.distance <= 0 || item.away?.()) continue;
       const away = Math.hypot((hand.x - item.x) * aspect, hand.y - item.y);
       if (away < item.solidOnScreen && (!under || item.distance < under.distance)) under = item;
       if (away / item.reachOnScreen < bestShare) {
@@ -145,6 +149,12 @@ export const createGrab = (grabbables: Grabbable[]) => {
 
   const drift = (item: Item, dt: number): void => {
     const { object, spin, velocity, home } = item;
+    if (item.away?.()) {
+      spin.set(0, 0, 0);
+      velocity.set(0, 0, 0);
+      item.freeFor = Infinity;
+      return;
+    }
     if (spin.lengthSq() > 1e-6) {
       rotate(object, spin.x * dt, spin.y * dt);
       spin.multiplyScalar(Math.exp(-dt / FRICTION_TAU));
@@ -176,7 +186,7 @@ export const createGrab = (grabbables: Grabbable[]) => {
       const { hands, hand, active, holding, carrying, interrupted, zoom } = gestures.update(dt, poses, aspect, mode);
       const events: GrabEvents = {
         spin: { speed: 0, pan: 0 }, grabbed: null, thrown: null, space: null, zoom, interrupted,
-        near: false, holding: null,
+        near: false, holding: null, held: null,
       };
       const { stepX, stepY } = hand ?? { stepX: 0, stepY: 0 };
       let near: Item | null = null;
@@ -216,7 +226,7 @@ export const createGrab = (grabbables: Grabbable[]) => {
         const force = clamp(wasHeld.velocity.length() / MAX_THROW, 0, 1);
         wasHeld.velocity.z = -wasHeld.velocity.length() * THROW_DEPTH;
         wasHeld.freeFor = 0;
-        events.thrown = { force, pan: wasHeld.x };
+        events.thrown = { object: wasHeld.object, force, pan: wasHeld.x };
       }
 
       if (held && dt > 0) {
@@ -246,6 +256,7 @@ export const createGrab = (grabbables: Grabbable[]) => {
       }
 
       events.near = near !== null;
+      events.held = held?.object ?? null;
       events.holding = held ? "thing" : holdingSpace ? "space" : null;
       if (!pointer) {
         if (held) learn("thing");

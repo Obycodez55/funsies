@@ -2,7 +2,7 @@ import { IS_TOUCH } from "../shared/device";
 import { recall, remember } from "../shared/memory";
 import type { Skill } from "../shared/types";
 
-/** In the order you'd want them. "look" waits for the camera. */
+/** In the order you'd want them. "look" waits for the camera, "feed" for the black hole. */
 const HINTS: Array<{ skill: Skill; text: string }> = IS_TOUCH
   ? [
       { skill: "travel", text: "Drag to move through space" },
@@ -10,6 +10,7 @@ const HINTS: Array<{ skill: Skill; text: string }> = IS_TOUCH
       { skill: "look", text: "Tilt your head to look around" },
       { skill: "zoom", text: "Pinch the screen to zoom" },
       { skill: "spin", text: "Drag a planet to spin it" },
+      { skill: "feed", text: "A black hole. Tap it to feed it rocks" },
     ]
   : [
       { skill: "look", text: "Move your head to look around" },
@@ -18,6 +19,7 @@ const HINTS: Array<{ skill: Skill; text: string }> = IS_TOUCH
       { skill: "zoom", text: "Scroll to zoom" },
       { skill: "hop", text: "Arrow keys jump between planets" },
       { skill: "spin", text: "Drag a planet to spin it" },
+      { skill: "feed", text: "A black hole. Click it to feed it rocks" },
     ];
 
 const SHOW_SECONDS = 5;
@@ -53,7 +55,7 @@ export const createHints = (parent: HTMLElement) => {
 
   return {
     /** `quietFor` is seconds since you last did anything; `blocked` while something else needs saying. */
-    update(dt: number, done: Skill[], quietFor: number, canLook: boolean, blocked: boolean): void {
+    update(dt: number, done: Skill[], quietFor: number, canLook: boolean, blocked: boolean, offers: Skill | null): void {
       for (const skill of done) {
         if ((shown.get(skill) ?? MAX_SHOWINGS) < MAX_SHOWINGS) set(skill, MAX_SHOWINGS);
         if (skill === current) hide();
@@ -66,9 +68,9 @@ export const createHints = (parent: HTMLElement) => {
       if (blocked) return;
       rest -= dt;
       if (rest > 0 || quietFor < QUIET_SECONDS) return;
-      const next = HINTS.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook))
+      const next = HINTS.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook) && (h.skill !== "feed" || offers === "feed"))
         // Anything not yet mentioned comes before repeating one.
-        .sort((a, b) => shown.get(a.skill)! - shown.get(b.skill)!)[0];
+        .sort((a, b) => Number(b.skill === offers) - Number(a.skill === offers) || shown.get(a.skill)! - shown.get(b.skill)!)[0];
       if (!next) return;
       current = next.skill;
       left = SHOW_SECONDS;

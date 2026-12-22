@@ -14,6 +14,7 @@ import {
   SphereGeometry,
   Vector2,
   Vector3,
+  Vector4,
   type Material,
   type MeshStandardMaterial,
   type WebGLRenderer,
@@ -140,6 +141,20 @@ const MOON_SURFACE = {
     ground = mix(ground, vec3(0.04, 0.028, 0.02), crater * 0.9);
     lava = crater * smoothstep(0.52, 0.72, noise3(vUnit * 40.0 + uTime * 0.12)) * step(0.6, hash31(cell + 17.0));
     ground *= 0.80 + 0.42 * fbm(vUnit * 38.0);`,
+  /** Enceladus: fresh snow, with blue cracks where its sea leaks out. */
+  frost: /* glsl */ `
+    vec3 q = vUnit * 2.4;
+    vec3 bend = vec3(fbm(q), fbm(q + 4.7), fbm(q + 8.1)) - 0.45;
+    vec3 ground = mix(vec3(0.50, 0.53, 0.57), vec3(0.66, 0.67, 0.68), smoothstep(0.28, 0.6, fbm(vUnit * 4.0 + bend)));
+    float cracks = 0.0;
+    for (int i = 0; i < 5; i++) {
+      float n = float(i);
+      vec3 way = normalize(vec3(sin(n * 1.9 + 0.6), 0.5 * cos(n * 2.3), sin(n * 3.7 + 2.0)));
+      float line = abs(sin(dot(vUnit + bend * 0.24, way) * (6.0 + n * 2.3) + n * 2.6));
+      cracks = max(cracks, (1.0 - smoothstep(0.0, 0.035, line)) * smoothstep(0.40, 0.58, noise3(vUnit * 2.2 + n * 4.0)));
+    }
+    ground = mix(ground, vec3(0.20, 0.36, 0.46), cracks * 0.75);
+    ground *= 0.86 + 0.28 * fbm(vUnit * 40.0);`,
 } as const;
 
 export const paintMoon = (material: MeshStandardMaterial, kind: keyof typeof MOON_SURFACE, clock: Clock): void => {
@@ -159,17 +174,30 @@ export const paintMoon = (material: MeshStandardMaterial, kind: keyof typeof MOO
 
 // ─── Black hole ───────────────────────────────────────────────────────────────
 
+/** The radius of the ball it is drawn in, in black hole radii. */
+export const DISC_EDGE = 9;
+const STREAKS = 8;
+
+/** Something being torn apart as it circles in. */
+export interface Streak {
+  taken: boolean;
+  /** Angle round the disc, distance from the middle, length in radians, brightness. */
+  shape: Vector4;
+}
+
 /**
  * A black hole and its disc of hot gas. Light is followed step by step as
  * gravity bends it, which is what lifts the far side of the disc into view over
  * the top. It lives inside a ball, so turning the ball turns the disc.
  */
-export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight => {
+export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight & { streaks: Streak[]; flare: { value: number } } => {
+  const streaks = Array.from({ length: STREAKS }, (): Streak => ({ taken: false, shape: new Vector4(0, 0, 1, 0) }));
+  const flare = { value: 0 };
   const material = new ShaderMaterial({
     transparent: true,
     premultipliedAlpha: true,
     depthWrite: false,
-    uniforms: { uTime: clock, uNoise: NOISE_MAP },
+    uniforms: { uTime: clock, uNoise: NOISE_MAP, uFlare: flare, uStreaks: { value: streaks.map((s) => s.shape) } },
     vertexShader: /* glsl */ `
       varying vec3 vLocal;
       varying vec3 vEye;
@@ -179,11 +207,12 @@ export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight => 
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
+      uniform float uTime, uFlare;
+      uniform vec4 uStreaks[${STREAKS}];
       varying vec3 vLocal;
       varying vec3 vEye;
       ${noise(4)}
-      const float EDGE = 9.0;   // the ball's radius, in black hole radii
+      const float EDGE = ${DISC_EDGE.toFixed(1)};
       const float INNER = 2.7;
       const float OUTER = 8.4;
 
@@ -195,8 +224,26 @@ export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight => 
 
       vec4 gas(vec3 p, vec3 ray) {
         float r = length(p.xz);
-        if (r < INNER || r > OUTER) return vec4(0.0);
         float angle = atan(p.z, p.x);
+        // Gas coming towards you looks brighter than gas going away.
+        vec3 flow = normalize(vec3(p.z, 0.0, -p.x)) * 0.62 * sqrt(INNER / max(r, INNER));
+        float beam = pow(1.0 / (1.0 + dot(flow, ray)), 3.0);
+        beam /= 1.0 + beam * 0.11; // or its glare would fill the dark middle
+
+        // Whatever fell in, drawn out behind itself.
+        vec3 torn = vec3(0.0);
+        for (int i = 0; i < ${STREAKS}; i++) {
+          vec4 s = uStreaks[i];
+          if (s.w <= 0.0) continue;
+          float behind = mod(angle - s.x + 0.35, 6.2832) - 0.35;
+          float across = (r - s.y - max(behind, 0.0) * 0.22) / (0.10 + 0.035 * s.y);
+          float shape = exp(-across * across) * smoothstep(-0.34, 0.25, behind) * exp(-max(behind, 0.0) * 1.6 / s.z);
+          torn += mix(vec3(1.0, 0.80, 0.58), vec3(1.0, 0.36, 0.08), smoothstep(2.5, 8.5, r)) * shape * s.w * (0.8 + 2.2 / r);
+        }
+        torn *= 1.0 - smoothstep(8.0, 8.9, r);
+        float glow = min(torn.r, 1.0);
+        torn *= 0.6 + 0.6 * beam;
+        if (r < INNER || r > OUTER) return vec4(torn, glow * 0.9);
         // Inner gas laps outer gas; two ages in turn keep it from winding up tight.
         float beat = uTime * 0.045;
         float old = fract(beat), young = fract(beat + 0.5);
@@ -206,10 +253,9 @@ export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight => 
         float heat = pow(INNER / r, 1.5);
         vec3 color = mix(vec3(0.75, 0.15, 0.025), vec3(1.0, 0.62, 0.30), smoothstep(0.12, 0.65, heat));
         color = mix(color, vec3(1.0, 0.90, 0.78), smoothstep(0.6, 1.0, heat));
-        // Gas coming towards you looks brighter than gas going away.
-        vec3 flow = normalize(vec3(p.z, 0.0, -p.x)) * 0.62 * sqrt(INNER / r);
-        float beam = pow(1.0 / (1.0 + dot(flow, ray)), 3.0);
-        return vec4(color * density * (0.10 + 0.42 * heat) * beam, clamp(density * 1.25, 0.0, 0.94));
+        // A meal lights up the inside of the disc first.
+        float fed = 1.0 + uFlare * (0.35 + 1.1 * heat);
+        return vec4(color * density * (0.10 + 0.42 * heat) * beam * fed + torn, clamp(max(density * 1.25, glow), 0.0, 0.94));
       }
 
       void main() {
@@ -237,7 +283,7 @@ export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight => 
         gl_FragColor = vec4(light, caught ? 1.0 : 1.0 - through);
       }`,
   });
-  return { object: new Mesh(sphere, material), geometries: [], materials: [material] };
+  return { object: new Mesh(sphere, material), geometries: [], materials: [material], streaks, flare };
 };
 
 // ─── Galaxy ───────────────────────────────────────────────────────────────────

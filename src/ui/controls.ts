@@ -30,6 +30,7 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
   // Off on phones: you are holding it, and following hands is what heats it most.
   const saved = recall("hands");
   let hands = saved ? saved === "on" : !IS_TOUCH;
+  let camera = true;
 
   const bar = document.createElement("div");
   bar.className = "controls-bar";
@@ -45,9 +46,10 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
   helpButton.setAttribute("aria-label", "Controls");
   const handsButton = button("hands-button");
   const showHands = (): void => {
-    handsButton.textContent = hands ? "Hand control on" : "Hand control off";
-    handsButton.setAttribute("aria-pressed", String(hands));
-    document.body.classList.toggle("hands-off", !hands);
+    handsButton.textContent = !camera ? "Hand control needs your camera" : hands ? "Hand control on" : "Hand control off";
+    handsButton.disabled = !camera;
+    handsButton.setAttribute("aria-pressed", String(hands && camera));
+    document.body.classList.toggle("hands-off", !hands || !camera);
   };
 
   const panel = document.createElement("dl");
@@ -66,6 +68,7 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
     helpButton.setAttribute("aria-expanded", String(open));
   };
   const toggleHands = (): void => {
+    if (!camera) return;
     hands = !hands;
     remember("hands", hands ? "on" : "off");
     showHands();
@@ -105,6 +108,12 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
   return {
     get hands(): boolean {
       return hands;
+    },
+    /** Without a camera there are no hands to follow. */
+    setCamera(available: boolean): void {
+      if (available === camera) return;
+      camera = available;
+      showHands();
     },
     destroy(): void {
       window.clearTimeout(timer);

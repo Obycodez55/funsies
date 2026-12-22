@@ -69,8 +69,9 @@ pnpm preview
 - `src/core/camera.ts` — puts the camera at your eyes and skews its view to the screen edges (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
 - `src/worlds/space.ts` — the space world, a shallow box behind the screen
+- `src/worlds/belt.ts` — the asteroid belt: it streams past, parts around your hand, and feeds the black hole
 - `src/worlds/space-look.ts` — how space is painted: planet air and clouds, the Sun, rock, the Milky Way
-- `src/worlds/space-sights.ts` — stars, Io and Europa, the comet, black hole, galaxy and shooting stars
+- `src/worlds/space-sights.ts` — stars, Io, Europa and Enceladus, the comet, black hole, galaxy and shooting stars
 - `src/core/space-sound.ts` — generated sound for space, driven by head movement; phones get a lighter version
 - `src/core/pointer.ts` — mouse, touch and keyboard, which take hold of things by the same rules as hands
 - `src/ui/hints.ts`, `src/ui/controls.ts` — short tips that stop once you know them, and the corner buttons
