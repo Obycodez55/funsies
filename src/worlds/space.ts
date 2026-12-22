@@ -23,12 +23,16 @@ import {
   TextureLoader,
   Vector3,
 } from "three";
-import type { WebGLRenderer } from "three";
+import type { PerspectiveCamera, WebGLRenderer } from "three";
 import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
+import { clamp } from "../shared/math";
 import { spaceBloomProfile } from "../shared/postfx";
 import type { AppContext, SceneModule } from "../shared/types";
+import { createGrab, type Grabbable, type GrabEvents } from "./grab";
+import { createGrabSwitch } from "./grab-switch";
+import { createTravel } from "./travel";
 
 /**
  * Space as a shallow box behind the screen, in real centimetres with the glass
@@ -100,13 +104,21 @@ const createScene = (renderer: WebGLRenderer) => {
     planet.scale.setScalar(radius);
     planet.position.set(...at);
     planet.rotation.set(0.1, 0, tilt);
-    planet.castShadow = planet.receiveShadow = true;
+    planet.castShadow = true;
     spinning.push({ object: planet, axis: new Vector3(0, 1, 0), speed: 0.03 });
     group.add(planet);
     return planet;
   };
 
-  const saturn = addPlanet("2k_saturn.jpg", 4.2, [-1.2, 0.6, -26]);
+  // Saturn and its rings turn as one when you grab them.
+  const saturnSystem = new Group();
+  saturnSystem.position.set(-1.2, 0.6, -26);
+  const saturn = addPlanet("2k_saturn.jpg", 4.2, [0, 0, 0]);
+  // Only Saturn takes shadows, for its rings. On the others, a rock's shadow
+  // looks like a hole as they slide past.
+  saturn.receiveShadow = true;
+  saturnSystem.add(saturn);
+  group.add(saturnSystem);
   const mars = addPlanet("2k_mars.jpg", 1.7, [2.15, 1.2, -62]);
   const neptune = addPlanet("2k_neptune.jpg", 1.5, [-5, 1.1, -48]);
   neptune.material.color.setScalar(2.2); // its texture is very dark
@@ -139,10 +151,9 @@ const createScene = (renderer: WebGLRenderer) => {
       }),
     ),
   );
-  ring.position.copy(saturn.position);
   ring.rotation.set(-Math.PI / 2 + 0.36, 0.2, 0);
   ring.receiveShadow = true;
-  group.add(ring);
+  saturnSystem.add(ring);
 
   // ─── Asteroids ──────────────────────────────────────────────────────────────
   const rockMap = load("2k_moon.jpg");
@@ -181,6 +192,7 @@ const createScene = (renderer: WebGLRenderer) => {
     return geometry;
   };
   const bigRocks = [makeRock(96), makeRock(96), makeRock(96)];
+  const allRocks: Object3D[] = [];
   const addRock = (radius: number, at: [number, number, number]): Object3D => {
     const rock = new Mesh(...own(bigRocks[Math.floor(random() * bigRocks.length)]!, rockMaterial));
     rock.scale.setScalar(radius);
@@ -193,6 +205,7 @@ const createScene = (renderer: WebGLRenderer) => {
       speed: range(0.01, 0.05) / Math.max(radius, 0.5),
     });
     group.add(rock);
+    allRocks.push(rock);
     return rock;
   };
 
@@ -215,6 +228,7 @@ const createScene = (renderer: WebGLRenderer) => {
   // The floor: a stream of rubble running away from you underneath.
   const rubble = new InstancedMesh(...own(makeRock(20), rockMaterial), 700);
   const placer = new Object3D();
+  const rubbleHome: Vector3[] = [];
   for (let i = 0; i < rubble.count; i++) {
     const z = -4 - Math.pow(random(), 0.8) * 100;
     const view = halfViewAt(z);
@@ -227,10 +241,14 @@ const createScene = (renderer: WebGLRenderer) => {
     placer.scale.setScalar(0.1 + Math.pow(random(), 4) * 1.1);
     placer.updateMatrix();
     rubble.setMatrixAt(i, placer.matrix);
+    rubbleHome.push(placer.position.clone());
   }
   rubble.castShadow = rubble.receiveShadow = true;
   rubble.frustumCulled = false;
   group.add(rubble);
+
+  const starField = new Group();
+  group.add(starField);
 
   // ─── Stars, dust and the far sky ────────────────────────────────────────────
   const canvas = document.createElement("canvas");
@@ -246,7 +264,7 @@ const createScene = (renderer: WebGLRenderer) => {
   textures.push(dot);
 
   const addPoints = (
-    count: number, near: number, far: number, size: number, color: number, opacity: number,
+    count: number, near: number, far: number, size: number, color: number, opacity: number, parent: Group,
   ): void => {
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -259,11 +277,11 @@ const createScene = (renderer: WebGLRenderer) => {
     const material = new PointsMaterial({
       map: dot, size, color, opacity, transparent: true, depthWrite: false,
     });
-    group.add(new Points(...own(geometry, material)));
+    parent.add(new Points(...own(geometry, material)));
   };
-  addPoints(1500, -80, -160, 0.62, 0xdfe9ff, 0.95);
-  addPoints(140, -80, -160, 1.4, 0xffe2b8, 0.95);
-  addPoints(300, 6, -70, 0.1, 0xc9b8a4, 0.5);
+  addPoints(1500, -80, -160, 0.62, 0xdfe9ff, 0.95, starField);
+  addPoints(140, -80, -160, 1.4, 0xffe2b8, 0.95, starField);
+  addPoints(300, 6, -70, 0.1, 0xc9b8a4, 0.5, group);
 
   const sky = new Mesh(
     ...own(
@@ -276,9 +294,86 @@ const createScene = (renderer: WebGLRenderer) => {
       }),
     ),
   );
-  sky.position.z = 50;
+  const skyPivot = new Group();
+  skyPivot.position.z = 50;
   sky.rotation.set(0.5, 1.2, 0.5);
-  group.add(sky);
+  skyPivot.add(sky);
+  group.add(skyPivot);
+
+  // ─── Moving space ───────────────────────────────────────────────────────────
+  // Every planet has a spot on a flat map, in cm as seen at Saturn's depth. The
+  // one you bring to the middle comes forward to where Saturn starts, at `size`.
+  // The opening view is arranged by hand, so planets only spread out to their
+  // map spots as Saturn leaves the middle.
+  const heroAt = saturnSystem.position.clone();
+  const heroDistance = DEFAULT_HEAD_Z_CM - heroAt.z;
+  const stop = (object: Object3D, x: number, y: number, size: number, z = heroAt.z) => {
+    const home = object.position.clone();
+    const scale = object.scale.x;
+    const k = heroDistance / (DEFAULT_HEAD_Z_CM - home.z);
+    return {
+      object, x, y, size, z, scale,
+      homeX: home.x * k, homeY: home.y * k, homeZ: home.z,
+      awayZ: Math.min(home.z, -55), awayScale: object === saturnSystem ? 1 : Math.max(scale, 2),
+    };
+  };
+  const saturnStop = { ...stop(saturnSystem, heroAt.x, heroAt.y, 1), awayZ: -75 };
+  const stops = [
+    saturnStop,
+    stop(jupiter, -19, 8, 6.4, -32),
+    stop(earth, 17, 7, 5),
+    stop(uranus, 6, 19, 4.6),
+    stop(venus, -26, -7, 4.6),
+    stop(neptune, -10, -15, 4.6),
+    stop(moon, 8, -12, 3.6),
+    stop(mars, 24, -8, 4.2),
+  ];
+  const travel = createTravel(stops, heroAt);
+  let arrangedX = heroAt.x;
+  let arrangedY = heroAt.y;
+  let arrangedZoom = 1;
+
+  const arrange = (): void => {
+    const { x, y } = travel.at;
+    const { zoom } = travel;
+    if (x === arrangedX && y === arrangedY && zoom === arrangedZoom) return;
+    arrangedZoom = zoom;
+    arrangedX = x;
+    arrangedY = y;
+    const mix = (from: number, to: number, k: number): number => from + (to - from) * k;
+    // Zooming out shows the whole map, so nothing stays hidden behind Saturn.
+    const opening = travel.nearness(saturnStop) * clamp(2 * zoom - 1, 0, 1);
+    for (const s of stops) {
+      const near = travel.nearness(s);
+      const isSaturn = s === saturnStop;
+      const z = mix(isSaturn ? s.awayZ : mix(s.awayZ, s.homeZ, opening), s.z, near);
+      const k = (DEFAULT_HEAD_Z_CM - z) / heroDistance;
+      s.object.position.set(
+        (heroAt.x + (mix(s.x, s.homeX, isSaturn ? 0 : opening) - x) * zoom) * k,
+        (heroAt.y + (mix(s.y, s.homeY, isSaturn ? 0 : opening) - y) * zoom) * k,
+        z,
+      );
+      s.object.scale.setScalar(mix(mix(s.awayScale, s.scale, opening), s.size, near) * zoom);
+    }
+
+    const movedX = x - heroAt.x;
+    const movedY = y - heroAt.y;
+    // Room for a planet that has grown past the floor.
+    const floorDrop = Math.max(zoom - 1, 0) * 4;
+    // The rubble slides along underneath and comes round again.
+    for (let i = 0; i < rubble.count; i++) {
+      const home = rubbleHome[i]!;
+      const edge = halfViewAt(home.z).w * 1.3;
+      const k = (DEFAULT_HEAD_Z_CM - home.z) / heroDistance;
+      const slid = home.x - movedX * k + edge;
+      rubble.instanceMatrix.array[i * 16 + 12] = slid - Math.floor(slid / (2 * edge)) * 2 * edge - edge;
+      rubble.instanceMatrix.array[i * 16 + 13] = home.y - (movedY * 0.2 + floorDrop) * k;
+    }
+    rubble.instanceMatrix.needsUpdate = true;
+    // Stars are further off, so they move less.
+    starField.position.set(-movedX * 0.8, -movedY * 0.8, 0);
+    skyPivot.rotation.set(-movedY * 0.004, movedX * 0.004, 0);
+  };
 
   const places: SoundPlaces = {
     planets: [jupiter, saturn, earth, uranus, venus, mars, neptune, moon],
@@ -286,15 +381,36 @@ const createScene = (renderer: WebGLRenderer) => {
     rocks: nearRocks,
   };
 
+  const grabbables: Grabbable[] = [
+    { object: saturnSystem, loose: false, solid: saturn.scale.x, reach: 6, extra: ring },
+    ...[jupiter, earth, uranus, venus, mars, neptune, moon].map((object) => ({
+      object, loose: false, solid: 1, reach: 1.15,
+    })),
+    ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15 })),
+  ];
+
   return {
     group,
     places,
+    grabbables,
     /** Fit the box to the screen, so its walls always start at the edges. */
     fit(widthCm: number): void {
       group.scale.setScalar(widthCm / DESIGN_WIDTH_CM);
     },
     update(dt: number): void {
       for (const s of spinning) s.object.rotateOnAxis(s.axis, s.speed * dt);
+    },
+    /** Pull space by a share of the screen, or zoom; left alone it glides to rest. */
+    move(dt: number, camera: PerspectiveCamera, { space: pull, zoom, interrupted }: GrabEvents): void {
+      const reach = heroDistance / group.scale.x / travel.zoom;
+      if (interrupted) travel.halt();
+      travel.updateZoom(dt, zoom);
+      travel.update(dt, pull && {
+        x: (pull.x * reach) / camera.projectionMatrix.elements[0]!,
+        y: (pull.y * reach) / camera.projectionMatrix.elements[5]!,
+        seen: pull.seen,
+      });
+      arrange();
     },
     dispose(): void {
       group.removeFromParent();
@@ -311,6 +427,8 @@ export const createSpaceWorld = (): SceneModule => {
   let ctx: AppContext | null = null;
   let scene: ReturnType<typeof createScene> | null = null;
   let sound: ReturnType<typeof createSpaceSound> | null = null;
+  let grab: ReturnType<typeof createGrab> | null = null;
+  let grabSwitch: ReturnType<typeof createGrabSwitch> | null = null;
   let presence = 0;
 
   return {
@@ -321,14 +439,24 @@ export const createSpaceWorld = (): SceneModule => {
       scene = createScene(ctx.renderer);
       ctx.scene.add(scene.group);
       sound = createSpaceSound(scene.places);
+      grab = createGrab(scene.grabbables);
+      grabSwitch = createGrabSwitch();
     },
 
-    update(dt, { trackerStatus }) {
+    update(dt, { trackerStatus, hands }) {
       scene?.update(dt);
 
       // Sound swells when you arrive and falls away when you leave.
       const here = trackerStatus !== "no-face" && trackerStatus !== "initializing" && trackerStatus !== "idle";
       presence = Math.min(1, Math.max(0, presence + (here ? dt : -dt) / SOUND_FADE_SECONDS));
+      if (ctx && grab && grabSwitch) {
+        const events = grab.update(dt, ctx.camera, hands ?? [], grabSwitch.mode);
+        const { spin, grabbed, thrown } = events;
+        scene?.move(dt, ctx.camera, events);
+        if (grabbed) sound?.grab(grabbed.size, grabbed.pan);
+        if (thrown) sound?.toss(thrown.force, thrown.pan);
+        sound?.spin(spin.speed, spin.pan, dt);
+      }
       if (ctx) sound?.update(dt, ctx.camera, presence * presence * (3 - 2 * presence));
     },
 
@@ -339,8 +467,10 @@ export const createSpaceWorld = (): SceneModule => {
     dispose() {
       scene?.dispose();
       sound?.dispose();
+      grab?.dispose();
+      grabSwitch?.dispose();
       ctx?.setBloom(null);
-      scene = sound = ctx = null;
+      scene = sound = grab = grabSwitch = ctx = null;
     },
   };
 };

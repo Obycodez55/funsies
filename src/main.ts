@@ -9,12 +9,13 @@ import {
 } from "./shared/constants";
 import { clamp } from "./shared/math";
 import { createRendererRuntime } from "./core/renderer";
+import { HandTracker } from "./core/hand-tracker";
 import { HeadTracker } from "./core/tracker";
 import { createWindowCamera } from "./core/camera";
 import { createTestWorld } from "./worlds/test-world";
 import { createSpaceWorld } from "./worlds/space";
 import { createOverlay } from "./ui/overlay";
-import type { FrameState, SceneModule } from "./shared/types";
+import type { FrameState, HandPose, SceneModule } from "./shared/types";
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
 if (!appRoot) {
@@ -23,20 +24,44 @@ if (!appRoot) {
 
 const runtime = createRendererRuntime(appRoot);
 const tracker = new HeadTracker();
+const handTracker = new HandTracker();
 const placeCamera = createWindowCamera();
 
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__funsies = { runtime, tracker };
+  (window as unknown as Record<string, unknown>).__funsies = { runtime, tracker, handTracker };
 }
 
 // ─── Mouse simulation (?sim=mouse) ───────────────────────────────────────────
 // Dev aid: drives the head pose from the pointer (wheel = lean in/out) so the
-// off-axis projection can be tested without a webcam.
+// off-axis projection can be tested without a webcam. Holding the button pinches;
+// with Shift, a second hand mirrors the first; with Alt, the hand stays in view
+// when you let go of the button.
 
 const createMouseSim = (): { getFrameState(): FrameState } => {
   const pose = { x: 0, y: 0, z: DEFAULT_HEAD_Z_CM, confidence: 1, faceCount: 1 };
+  let hands: HandPose[] = [];
+  let down = false;
   let present = true;
+  const moveHands = (e: PointerEvent): void => {
+    const x = (e.clientX / window.innerWidth) * 2 - 1;
+    const y = 1 - (e.clientY / window.innerHeight) * 2;
+    // Hands are seen open for a moment before they pinch.
+    const at = (i: number, x: number, y: number): HandPose => ({
+      x, y, pinching: hands[i]?.pinching ?? false, seen: true,
+    });
+    hands = e.shiftKey ? [at(0, x, y), at(1, -x, -y)] : [at(0, x, y)];
+  };
+  window.addEventListener("pointerdown", (e) => {
+    down = true;
+    moveHands(e);
+  });
+  window.addEventListener("pointerup", (e) => {
+    down = false;
+    if (!e.altKey) hands = [];
+  });
   window.addEventListener("pointermove", (e) => {
+    if (down || e.altKey) return moveHands(e);
+    hands = [];
     pose.x = (e.clientX / window.innerWidth - 0.5) * 60;
     pose.y = -(e.clientY / window.innerHeight - 0.5) * 40;
   });
@@ -55,14 +80,18 @@ const createMouseSim = (): { getFrameState(): FrameState } => {
     present = true;
   });
   return {
-    getFrameState: () =>
-      present
+    getFrameState: () => {
+      const now = hands;
+      hands = hands.map((hand) => ({ ...hand, pinching: down }));
+      return present
         ? {
             rawHeadPose: { ...pose },
             headPose: { ...pose },
             trackerStatus: "tracking",
+            hands: now,
           }
-        : { rawHeadPose: null, headPose: null, trackerStatus: "no-face" },
+        : { rawHeadPose: null, headPose: null, trackerStatus: "no-face" };
+    },
   };
 };
 
@@ -115,7 +144,9 @@ if (import.meta.env.DEV && urlParams.get("measure") === "1") {
 
 let fps = 0;
 runtime.setFrameHandler((dt) => {
-  const frameState = mouseSim ? mouseSim.getFrameState() : tracker.getFrameState();
+  const frameState = mouseSim
+    ? mouseSim.getFrameState()
+    : { ...tracker.getFrameState(), hands: handTracker.getHands() };
 
   placeCamera(runtime.ctx.camera, frameState.headPose, runtime.size, strength, dt);
   world.update(dt, frameState);
@@ -160,6 +191,12 @@ const boot = async (): Promise<void> => {
     } catch (error) {
       console.error(error);
       console.info("Tip: append ?sim=mouse to drive the head pose with the pointer.");
+      return;
+    }
+    try {
+      if (tracker.video) await handTracker.start(tracker.video);
+    } catch (error) {
+      console.warn("Hands are unavailable; looking around still works.", error);
     }
   }
 };
@@ -170,6 +207,7 @@ window.addEventListener("beforeunload", () => {
   runtime.stop();
   world.dispose();
   overlay.destroy();
+  handTracker.dispose();
   tracker.dispose();
   window.removeEventListener("keydown", handleKeySwitch);
   window.removeEventListener("resize", handleResize);

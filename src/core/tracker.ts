@@ -13,7 +13,7 @@ import {
 import type { FrameState, HeadPose, TrackerStatus } from "../shared/types";
 import { clamp, OneEuroFilter } from "../shared/math";
 import type { EyePoint, FaceReading } from "./face-detector";
-import { startFaceTracking, type FaceTracking } from "./face-tracking";
+import { startFaceTracking, type Vision } from "./vision";
 
 const createDefaultFrameState = (): FrameState => ({
   rawHeadPose: null,
@@ -57,7 +57,7 @@ const median = (values: number[]): number => {
 export class HeadTracker {
   private videoElement: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
-  private faces: FaceTracking | null = null;
+  private faces: Vision<"face"> | null = null;
   private reading = false;
   private frameState: FrameState = createDefaultFrameState();
   private rafId = 0;
@@ -122,6 +122,11 @@ export class HeadTracker {
     this.lastVideoTime = -1;
     this.resetFilters();
     this.frameState = createDefaultFrameState();
+  }
+
+  /** The live camera, once started, for anything else that needs to look. */
+  get video(): HTMLVideoElement | null {
+    return this.videoElement;
   }
 
   getFrameState(): FrameState {

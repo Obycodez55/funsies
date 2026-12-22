@@ -17,10 +17,21 @@ export interface HeadPose {
   faceCount: number;
 }
 
+export interface HandPose {
+  /** Position on the screen: -1 to 1, left to right and bottom to top. */
+  x: number;
+  y: number;
+  pinching: boolean;
+  /** False for the moment after the camera loses sight of it. */
+  seen: boolean;
+}
+
 export interface FrameState {
   rawHeadPose: HeadPose | null;
   headPose: HeadPose | null;
   trackerStatus: TrackerStatus;
+  /** Up to two hands; each keeps its place while it stays in view. */
+  hands?: Array<HandPose | null>;
 }
 
 export interface ViewportSize {

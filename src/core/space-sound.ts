@@ -166,8 +166,52 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
   let time = 0;
   let anchor: number | null = null;
   let lastX = 0;
+  let turned = 0;
+  let ringNote = 0;
 
   return {
+    /** A soft knock as your fingers close on something, lower the bigger it is. */
+    grab(sizeCm: number, pan: number): void {
+      const step = Math.round(clamp(4 - 2 * Math.log2(sizeCm), 0, SCALE.length - 1));
+      pluck(SCALE[step]! / 2, 0.3, pan, groups.planets);
+    },
+
+    /** A rush of air as a rock leaves your hand. */
+    toss(force: number, pan: number): void {
+      if (force < 0.05) return;
+      const now = context.currentTime;
+      const seconds = 0.5 + 0.7 * force;
+      const panner = context.createStereoPanner();
+      panner.pan.value = clamp(pan, -0.9, 0.9);
+      panner.connect(groups.rocks);
+      const level = gain(0, panner);
+      level.gain.setValueAtTime(0, now);
+      level.gain.linearRampToValueAtTime(0.15 + 0.4 * force, now + 0.05);
+      level.gain.exponentialRampToValueAtTime(0.0005, now + seconds);
+      const filter = context.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.value = 1.4;
+      filter.frequency.setValueAtTime(500 + 1300 * force, now);
+      filter.frequency.exponentialRampToValueAtTime(180, now + seconds);
+      filter.connect(level);
+      const source = context.createBufferSource();
+      source.buffer = noise;
+      source.connect(filter);
+      source.start(now, Math.random());
+      source.stop(now + seconds);
+      source.onended = () => panner.disconnect();
+    },
+
+    /** A turning planet plays notes that slow down as the spin does. */
+    spin(speed: number, pan: number, dt: number): void {
+      turned += speed * dt;
+      // Never more than about ten notes a second, however hard you flick it.
+      if (speed < 0.15 || turned < Math.max(0.35, speed * 0.1)) return;
+      turned = 0;
+      ringNote = (ringNote + (Math.random() < 0.75 ? 1 : 3)) % SCALE.length;
+      pluck(SCALE[ringNote]!, 0.1 + 0.16 * clamp(speed / 6, 0, 1), pan * 0.6 + (Math.random() - 0.5) * 0.5, groups.planets);
+    },
+
     /** Call every frame once the camera is placed. Presence: 0 nobody there, 1 watching. */
     update(dt: number, camera: PerspectiveCamera, presence: number): void {
       if (dt <= 0) return;
@@ -245,6 +289,15 @@ export const createSpaceSound = (places: SoundPlaces) => {
   return {
     update(dt: number, camera: PerspectiveCamera, presence: number): void {
       if (context.state === "running") engine.update(dt, camera, presence);
+    },
+    grab(sizeCm: number, pan: number): void {
+      if (context.state === "running") engine.grab(sizeCm, pan);
+    },
+    toss(force: number, pan: number): void {
+      if (context.state === "running") engine.toss(force, pan);
+    },
+    spin(speed: number, pan: number, dt: number): void {
+      if (context.state === "running") engine.spin(speed, pan, dt);
     },
     dispose(): void {
       window.removeEventListener("keydown", unlock);

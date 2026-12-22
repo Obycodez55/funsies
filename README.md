@@ -34,7 +34,11 @@ pnpm preview
 ## Foundation Modules
 
 - `src/core/tracker.ts` — webcam to head position: calibrated pose estimation, 1-euro filtering, face-count gating
-- `src/core/face-tracking.ts` — runs the Face Landmarker in a worker (`face-worker.ts`), so detection never holds up drawing
+- `src/core/vision.ts` — runs face and hand detection in workers (`vision-worker.ts`), so they never hold up drawing
+- `src/core/hand-tracker.ts` — webcam to hand position and pinch
+- `src/worlds/grab.ts` — pinch to spin planets, throw asteroids and drag space itself
+- `src/worlds/gestures.ts` — decides what your hands mean: one pinching holds, both pinching zoom. `G` switches between holding while you pinch and picking up with one pinch, dropping with the next
+- `src/worlds/travel.ts` — where you have dragged space to, and which planet that brings forward
 - `src/core/camera.ts` — puts the camera at your eyes and skews its view to the screen edges (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
 - `src/worlds/space.ts` — the space world, a shallow box behind the screen

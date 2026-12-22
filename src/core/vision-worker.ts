@@ -1,10 +1,16 @@
-import { createFaceDetector, type DetectFace, type FaceReading } from "./face-detector";
+import { createFaceDetector, type FaceReading } from "./face-detector";
+import { createHandDetector, type HandReading } from "./hand-detector";
 
-export type FaceWorkerRequest = { frame: ImageBitmap; timestampMs: number };
-export type FaceWorkerReply =
+export interface Readings {
+  face: FaceReading;
+  hand: HandReading;
+}
+
+export type VisionRequest = { frame: ImageBitmap; timestampMs: number };
+export type VisionReply =
   | { type: "ready" }
   | { type: "failed"; message: string }
-  | { type: "reading"; reading: FaceReading };
+  | { type: "reading"; reading: Readings[keyof Readings] };
 
 // Two gaps in MediaPipe 0.10.34's support for module workers: it loads its engine
 // through `self.import`, which no browser provides, and the engine logs through
@@ -17,11 +23,11 @@ Object.assign(self, {
   custom_dbg: (message: string) => console.debug(message),
 });
 
-const reply = (message: FaceWorkerReply): void => self.postMessage(message);
+const reply = (message: VisionReply): void => self.postMessage(message);
 
-let detect: DetectFace | null = null;
+let detect: ((frame: ImageBitmap, timestampMs: number) => Readings[keyof Readings]) | null = null;
 
-self.onmessage = ({ data }: MessageEvent<FaceWorkerRequest>): void => {
+self.onmessage = ({ data }: MessageEvent<VisionRequest>): void => {
   try {
     if (detect) reply({ type: "reading", reading: detect(data.frame, data.timestampMs) });
   } catch (error) {
@@ -31,7 +37,8 @@ self.onmessage = ({ data }: MessageEvent<FaceWorkerRequest>): void => {
   }
 };
 
-createFaceDetector(true).then(
+// The worker is named after what it looks for.
+(self.name === "hand" ? createHandDetector : createFaceDetector)(true).then(
   (ready) => {
     detect = ready;
     reply({ type: "ready" });
