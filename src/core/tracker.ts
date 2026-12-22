@@ -1,44 +1,25 @@
 import {
-  FaceLandmarker,
-  FilesetResolver,
-  type FaceLandmarkerResult,
-} from "@mediapipe/tasks-vision";
-import {
   DEFAULT_HEAD_Z_CM,
   HEAD_X_MAX_CM,
   HEAD_Y_MAX_CM,
   MAX_HEAD_Z_CM,
-  MEDIAPIPE_WASM_BASE_URI,
   MIN_HEAD_Z_CM,
   ONE_EURO_BETA,
   ONE_EURO_D_CUTOFF,
   ONE_EURO_MIN_CUTOFF,
   TRACKER_CALIBRATION_FRAMES,
-  TRACKER_TARGET_FPS,
   WEBCAM_HFOV_DEG,
 } from "../shared/constants";
 import type { FrameState, HeadPose, TrackerStatus } from "../shared/types";
 import { clamp, OneEuroFilter } from "../shared/math";
-
-const FACE_LANDMARKER_MODEL =
-  "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-
-const LANDMARK_INDEX = {
-  leftEyeOuter: 33,
-  rightEyeOuter: 263,
-} as const;
+import type { EyePoint, FaceReading } from "./face-detector";
+import { startFaceTracking, type FaceTracking } from "./face-tracking";
 
 const createDefaultFrameState = (): FrameState => ({
   rawHeadPose: null,
   headPose: null,
   trackerStatus: "idle",
 });
-
-interface EyePoint {
-  x: number;
-  y: number;
-  z: number;
-}
 
 /**
  * Distance between the eyes in units of frame width. Landmark x and z are
@@ -76,10 +57,10 @@ const median = (values: number[]): number => {
 export class HeadTracker {
   private videoElement: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
-  private faceLandmarker: FaceLandmarker | null = null;
+  private faces: FaceTracking | null = null;
+  private reading = false;
   private frameState: FrameState = createDefaultFrameState();
   private rafId = 0;
-  private lastProcessTs = 0;
   private lastVideoTime = -1;
 
   private calibrationSamples: CalibrationSample[] = [];
@@ -103,7 +84,7 @@ export class HeadTracker {
     try {
       this.setStatus("initializing");
       await this.initVideo();
-      await this.initLandmarker();
+      this.faces = await startFaceTracking();
     } catch (error) {
       // dispose() resets the status, so work out what went wrong first.
       const denied = this.frameState.trackerStatus === "permission-denied";
@@ -113,8 +94,8 @@ export class HeadTracker {
     }
 
     const tick = (): void => {
-      this.processFrame();
       this.rafId = window.requestAnimationFrame(tick);
+      void this.processFrame();
     };
 
     this.rafId = window.requestAnimationFrame(tick);
@@ -129,15 +110,15 @@ export class HeadTracker {
 
   dispose(): void {
     this.stop();
-    this.faceLandmarker?.close();
+    this.faces?.close();
     this.stream?.getTracks().forEach((track) => track.stop());
     this.videoElement?.remove();
-    this.faceLandmarker = null;
+    this.faces = null;
+    this.reading = false;
     this.stream = null;
     this.videoElement = null;
     this.calibrationSamples = [];
     this.baselineEyeDistance = null;
-    this.lastProcessTs = 0;
     this.lastVideoTime = -1;
     this.resetFilters();
     this.frameState = createDefaultFrameState();
@@ -191,37 +172,31 @@ export class HeadTracker {
     await video.play();
   }
 
-  private async initLandmarker(): Promise<void> {
-    const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_BASE_URI);
-    this.faceLandmarker = await FaceLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath: FACE_LANDMARKER_MODEL,
-      },
-      runningMode: "VIDEO",
-      numFaces: 2,
-    });
-  }
-
-  private processFrame(): void {
-    if (!this.videoElement || !this.faceLandmarker) {
+  private async processFrame(): Promise<void> {
+    const { videoElement: video, faces } = this;
+    // One frame at a time. If detection falls behind, it skips to the newest.
+    if (!video || !faces || this.reading || video.currentTime === this.lastVideoTime) {
       return;
     }
 
-    const now = performance.now();
-    const minInterval = 1000 / TRACKER_TARGET_FPS;
-    const hasNewVideoFrame = this.videoElement.currentTime !== this.lastVideoTime;
-    if (now - this.lastProcessTs < minInterval || !hasNewVideoFrame) {
-      return;
+    this.reading = true;
+    this.lastVideoTime = video.currentTime;
+    const capturedAt = performance.now();
+    try {
+      const frame = await createImageBitmap(video);
+      const reading = await faces.read(frame, capturedAt);
+      if (this.faces !== faces) return; // stopped while we waited
+      this.diagnostics.detectMs = reading.detectMs;
+      this.diagnostics.poseId += 1;
+      this.diagnostics.video = `${video.videoWidth}x${video.videoHeight}`;
+      this.updateStateFromReading(reading, capturedAt);
+      this.reading = false;
+    } catch (error) {
+      if (this.faces !== faces) return;
+      console.error(error);
+      this.dispose();
+      this.setStatus("error");
     }
-
-    this.lastProcessTs = now;
-    this.lastVideoTime = this.videoElement.currentTime;
-
-    const result = this.faceLandmarker.detectForVideo(this.videoElement, now);
-    this.diagnostics.detectMs = performance.now() - now;
-    this.diagnostics.poseId += 1;
-    this.diagnostics.video = `${this.videoElement.videoWidth}x${this.videoElement.videoHeight}`;
-    this.updateStateFromResult(result, now);
   }
 
   private clearFace(status: TrackerStatus): void {
@@ -233,9 +208,7 @@ export class HeadTracker {
     };
   }
 
-  private updateStateFromResult(result: FaceLandmarkerResult, nowMs: number): void {
-    const faceCount = result.faceLandmarks.length;
-
+  private updateStateFromReading({ faceCount, eyes }: FaceReading, nowMs: number): void {
     if (faceCount === 0) {
       this.clearFace("no-face");
       return;
@@ -246,14 +219,12 @@ export class HeadTracker {
       return;
     }
 
-    const landmarks = result.faceLandmarks[0];
-    const leftEye = landmarks?.[LANDMARK_INDEX.leftEyeOuter];
-    const rightEye = landmarks?.[LANDMARK_INDEX.rightEyeOuter];
-    if (!leftEye || !rightEye) {
+    if (!eyes) {
       this.clearFace("no-face");
       return;
     }
 
+    const { left: leftEye, right: rightEye } = eyes;
     const videoAspect =
       this.videoElement && this.videoElement.videoWidth > 0
         ? this.videoElement.videoHeight / this.videoElement.videoWidth

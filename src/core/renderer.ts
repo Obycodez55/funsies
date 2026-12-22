@@ -3,24 +3,23 @@ import {
   HalfFloatType,
   PerspectiveCamera,
   Scene,
+  ShaderMaterial,
   WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { Vector2 } from "three";
-import { BLOOM_RESOLUTION_SCALE } from "../shared/constants";
+import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+import { createBloom } from "./bloom";
 import { defaultGradeProfile } from "../shared/postfx";
 import type { AppContext, ViewportSize } from "../shared/types";
 
-// Final grade: animated film grain, vignette, and a cold shadow tint.
-// Subtle by design — it should be felt, not seen.
-const GradeShader = {
+// The one full-resolution pass after the scene: adds the glow, develops linear
+// light into screen colour, then grades it with film grain, vignette, and a cold
+// shadow tint. Subtle by design — it should be felt, not seen.
+const FinishShader = {
   uniforms: {
-    tDiffuse: { value: null },
+    tScene: { value: null },
+    tBloom: { value: null },
+    uBloom: { value: 0 },
     uTime: { value: 0 },
     uGrain: { value: 0.035 },
     uVignette: { value: 0.5 },
@@ -34,7 +33,9 @@ const GradeShader = {
     }
   `,
   fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
+    uniform sampler2D tScene;
+    uniform sampler2D tBloom;
+    uniform float uBloom;
     uniform float uTime;
     uniform float uGrain;
     uniform float uVignette;
@@ -46,7 +47,12 @@ const GradeShader = {
     }
 
     void main() {
-      vec4 color = texture2D(tDiffuse, vUv);
+      gl_FragColor = vec4(texture2D(tScene, vUv).rgb, 1.0);
+      if (uBloom > 0.0) gl_FragColor.rgb += texture2D(tBloom, vUv).rgb;
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+
+      vec4 color = gl_FragColor;
       float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));
 
       // Cold grade: pull the shadows toward deep blue, leave highlights alone.
@@ -85,26 +91,28 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const camera = new PerspectiveCamera(55, 1, 0.1, 500);
   // Camera must be in the scene graph so camera-parented objects (overlays) render.
   scene.add(camera);
-  const renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  // The canvas only ever receives a finished picture, so it needs no smoothing of
+  // its own; that happens once, in sceneTarget.
+  const renderer = new WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
   renderer.setClearColor(0x06090f);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
-  // Multisampled HDR target: the canvas's own `antialias` does nothing once the
-  // scene is rendered through a composer.
-  const composer = new EffectComposer(
-    renderer,
-    new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 }),
-  );
-  const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(new Vector2(1, 1), 0, 0, 1);
-  bloomPass.enabled = false;
-  const gradePass = new ShaderPass(GradeShader);
-  composer.addPass(renderPass);
-  composer.addPass(bloomPass);
-  // Tone mapping + sRGB encoding. Three skips both when rendering to a target,
-  // so without this pass the image is raw linear light (dark and muddy).
-  composer.addPass(new OutputPass());
-  composer.addPass(gradePass);
+  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
+  const bloom = createBloom();
+  let bloomOn = false;
+  const finish = new ShaderMaterial(FinishShader);
+  finish.depthTest = finish.depthWrite = false;
+  finish.uniforms.tScene!.value = sceneTarget.texture;
+  finish.uniforms.tBloom!.value = bloom.texture;
+  const finishQuad = new FullScreenQuad(finish);
+
+  const draw = (): void => {
+    renderer.setRenderTarget(sceneTarget);
+    renderer.render(scene, camera);
+    if (bloomOn) bloom.render(renderer, sceneTarget.texture);
+    renderer.setRenderTarget(null);
+    finishQuad.render(renderer);
+  };
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -146,13 +154,10 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     camera.aspect = width / Math.max(height, 1);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
-    composer.setPixelRatio(dpr);
-    composer.setSize(width, height);
-    // Only the bloom chain runs at reduced resolution — it is a blur anyway.
-    bloomPass.setSize(
-      Math.max(1, Math.floor(width * dpr * BLOOM_RESOLUTION_SCALE)),
-      Math.max(1, Math.floor(height * dpr * BLOOM_RESOLUTION_SCALE)),
-    );
+    const pixelWidth = Math.max(1, Math.floor(width * dpr));
+    const pixelHeight = Math.max(1, Math.floor(height * dpr));
+    sceneTarget.setSize(pixelWidth, pixelHeight);
+    bloom.setSize(pixelWidth, pixelHeight);
   };
 
   const loop = (ts: number): void => {
@@ -161,12 +166,12 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     governResolution(dt);
     // Static grain under reduced motion — the flicker is the motion.
     if (!reducedMotion) {
-      gradePass.uniforms.uTime!.value = ts / 1000;
+      finish.uniforms.uTime!.value = ts / 1000;
     }
     try {
       const startedAt = performance.now();
       frameHandler?.(dt);
-      composer.render();
+      draw();
       stats.cpuMs = performance.now() - startedAt;
     } catch (error) {
       console.error("[renderer] frame loop crashed:", error);
@@ -184,22 +189,16 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   syncSize();
 
   const setBloom: AppContext["setBloom"] = (profile) => {
-    if (!profile) {
-      bloomPass.enabled = false;
-      return;
-    }
-
-    bloomPass.enabled = true;
-    bloomPass.strength = profile.strength;
-    bloomPass.radius = profile.radius;
-    bloomPass.threshold = profile.threshold;
+    bloomOn = profile !== null;
+    finish.uniforms.uBloom!.value = bloomOn ? 1 : 0;
+    if (profile) bloom.setProfile(profile);
   };
 
   const setGrade: AppContext["setGrade"] = (profile) => {
     const p = profile ?? defaultGradeProfile;
-    gradePass.uniforms.uGrain!.value = p.grain;
-    gradePass.uniforms.uVignette!.value = p.vignette;
-    gradePass.uniforms.uCold!.value = p.cold;
+    finish.uniforms.uGrain!.value = p.grain;
+    finish.uniforms.uVignette!.value = p.vignette;
+    finish.uniforms.uCold!.value = p.cold;
     renderer.toneMappingExposure = p.exposure;
   };
 
@@ -214,9 +213,9 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       syncSize();
     },
     renderOnce(dt) {
-      gradePass.uniforms.uTime!.value += dt;
+      finish.uniforms.uTime!.value += dt;
       frameHandler?.(dt);
-      composer.render();
+      draw();
     },
     start() {
       if (rafId !== 0) {
@@ -234,7 +233,10 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     dispose() {
       this.stop();
       window.removeEventListener("resize", handleResize);
-      composer.dispose();
+      sceneTarget.dispose();
+      bloom.dispose();
+      finish.dispose();
+      finishQuad.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

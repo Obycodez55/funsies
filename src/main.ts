@@ -2,8 +2,6 @@ import "./styles/base.css";
 import {
   APP_MODE,
   type AppMode,
-  CAMERA_FAR,
-  CAMERA_NEAR,
   DEFAULT_HEAD_Z_CM,
   DEFAULT_MODE,
   MAX_HEAD_Z_CM,
@@ -12,8 +10,7 @@ import {
 import { clamp } from "./shared/math";
 import { createRendererRuntime } from "./core/renderer";
 import { HeadTracker } from "./core/tracker";
-import { createCameraRig, viewportToScreenCm } from "./core/camera";
-import { createRealWindowCamera, nextFeel, parseFeel, WINDOW_FEELS } from "./core/window-feel";
+import { createWindowCamera } from "./core/camera";
 import { createTestWorld } from "./worlds/test-world";
 import { createSpaceWorld } from "./worlds/space";
 import { createOverlay } from "./ui/overlay";
@@ -26,11 +23,10 @@ if (!appRoot) {
 
 const runtime = createRendererRuntime(appRoot);
 const tracker = new HeadTracker();
-const cameraRig = createCameraRig();
-const realWindowCamera = createRealWindowCamera();
+const placeCamera = createWindowCamera();
 
 if (import.meta.env.DEV) {
-  (window as unknown as Record<string, unknown>).__funsies = { runtime };
+  (window as unknown as Record<string, unknown>).__funsies = { runtime, tracker };
 }
 
 // ─── Mouse simulation (?sim=mouse) ───────────────────────────────────────────
@@ -92,24 +88,21 @@ let world = worldFactory[activeMode]();
 world.init(runtime.ctx);
 world.resize(runtime.size);
 
-// ─── Feel test (F key, up/down arrows for strength) ──────────────────────────
+// ─── Strength (up/down arrows, or ?strength=) ─────────────────────────────────
 
-const REAL_WINDOW_NEAR = 1;
-const REAL_WINDOW_FAR = 6000;
-let feel = parseFeel(urlParams.get("feel"));
 let strength = clamp(Number(urlParams.get("strength")) || 1.4, 0.4, 3);
-const feelLabel = document.createElement("div");
-feelLabel.className = "feel-label";
-appRoot.appendChild(feelLabel);
+const strengthLabel = document.createElement("div");
+strengthLabel.className = "strength-label";
+appRoot.appendChild(strengthLabel);
+let hideLabelTimer = 0;
 
-const applyFeel = (): void => {
-  world.setFeel?.(feel, runtime.size);
-  feelLabel.textContent =
-    feel === "depth"
-      ? `${WINDOW_FEELS[feel]} · strength ${strength.toFixed(1)} (↑ more, ↓ less) · F to switch`
-      : `${WINDOW_FEELS[feel]} · F to switch`;
+const changeStrength = (by: number): void => {
+  strength = clamp(Math.round((strength + by) * 10) / 10, 0.4, 3);
+  strengthLabel.textContent = `Strength ${strength.toFixed(1)}`;
+  strengthLabel.classList.add("visible");
+  window.clearTimeout(hideLabelTimer);
+  hideLabelTimer = window.setTimeout(() => strengthLabel.classList.remove("visible"), 1500);
 };
-applyFeel();
 
 const overlay = createOverlay(appRoot, urlParams.get("debug") === "1");
 
@@ -124,27 +117,7 @@ let fps = 0;
 runtime.setFrameHandler((dt) => {
   const frameState = mouseSim ? mouseSim.getFrameState() : tracker.getFrameState();
 
-  if (feel === "current") {
-    cameraRig.update(
-      runtime.ctx.camera,
-      frameState.headPose,
-      viewportToScreenCm(runtime.size),
-      CAMERA_NEAR,
-      CAMERA_FAR,
-      dt,
-    );
-  } else {
-    realWindowCamera(
-      runtime.ctx.camera,
-      frameState.headPose,
-      runtime.size,
-      strength,
-      REAL_WINDOW_NEAR,
-      REAL_WINDOW_FAR,
-      dt,
-    );
-  }
-
+  placeCamera(runtime.ctx.camera, frameState.headPose, runtime.size, strength, dt);
   world.update(dt, frameState);
   fps = dt > 0 ? 1 / dt : fps;
   overlay.update(frameState, fps);
@@ -158,7 +131,6 @@ const switchWorld = (nextMode: AppMode): void => {
   world = worldFactory[activeMode]();
   world.init(runtime.ctx);
   world.resize(runtime.size);
-  applyFeel();
 };
 
 const handleKeySwitch = (event: KeyboardEvent): void => {
@@ -166,13 +138,9 @@ const handleKeySwitch = (event: KeyboardEvent): void => {
   if (key === "s") switchWorld(APP_MODE.SPACE);
   else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
   else if (key === "d") overlay.toggleDebug();
-  else if (key === "f") {
-    feel = nextFeel(feel);
-    applyFeel();
-  } else if (feel === "depth" && (key === "arrowup" || key === "arrowdown")) {
+  else if (key === "arrowup" || key === "arrowdown") {
     event.preventDefault();
-    strength = clamp(Math.round((strength + (key === "arrowup" ? 0.2 : -0.2)) * 10) / 10, 0.4, 3);
-    applyFeel();
+    changeStrength(key === "arrowup" ? 0.2 : -0.2);
   }
 };
 

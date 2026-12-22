@@ -39,7 +39,8 @@ canvas {
   line-height: 1.45;
 }
 
-.feel-label {
+.strength-label,
+.sound-hint {
   position: fixed;
   right: 16px;
   bottom: 14px;
@@ -50,6 +51,18 @@ canvas {
   font-size: 12px;
   color: #dce8ff;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+
+.sound-hint {
+  right: auto;
+  left: 16px;
+}
+
+.strength-label.visible,
+.sound-hint.visible {
+  opacity: 1;
 }
 
 .hud-toast {

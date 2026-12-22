@@ -1,105 +1,113 @@
 import type { PerspectiveCamera } from "three";
-import {
-  CSS_PX_PER_CM,
-  DEFAULT_HEAD_Z_CM,
-  MAX_HEAD_Z_CM,
-  MIN_HEAD_Z_CM,
-  PARALLAX_GAIN,
-  VIEW_SCALE_FAR,
-  VIEW_SCALE_NEAR,
-  VIEW_SCALE_NEUTRAL,
-} from "../shared/constants";
-import { clamp } from "../shared/math";
+import { CAMERA_FAR, CAMERA_NEAR, CSS_PX_PER_CM, DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import type { HeadPose, ScreenDimensionsCm, ViewportSize } from "../shared/types";
 
+/** Built-in MacBook Pro panels: 254 pixels per inch at 2x, so 50 CSS px per cm. */
+const MACBOOK_PRO_WIDTHS = [1512, 1728];
+
 /**
- * The window illusion: the browser viewport shows a virtual window into the
- * scene. World convention — 1 unit = 1 cm, the window sits in the z=0 plane
- * centred on the origin, and the scene lives behind it (z < 0).
- *
- * The virtual window is WINDOW_SCALE× the physical screen (an observation-deck
- * pane, not a peephole), and lateral head movement is exaggerated slightly by
- * PARALLAX_GAIN. Every frame the camera is placed at the (scaled) head
- * position and the frustum is skewed so the near plane maps exactly onto the
- * window rectangle (generalized/off-axis perspective, Kooima). Position and
- * frustum together produce true motion parallax; either alone breaks it.
+ * True size of the viewport. Browsers claim 96 px per inch whatever the screen,
+ * which is 32% too big on a MacBook Pro and would break one-to-one motion.
+ * Override with ?screencm=<width of the whole screen in cm>.
  */
-
-/** Physical size of the current viewport, assuming CSS reference density. */
-export const viewportToScreenCm = (size: ViewportSize): ScreenDimensionsCm => ({
-  width: size.width / CSS_PX_PER_CM,
-  height: size.height / CSS_PX_PER_CM,
-});
-
-export interface CameraRig {
-  /** Call once per rendered frame, before the world update. */
-  update(
-    camera: PerspectiveCamera,
-    headPose: HeadPose | null,
-    screen: ScreenDimensionsCm,
-    nearPlane: number,
-    farPlane: number,
-    dt: number,
-  ): void;
-}
-
-// Easing time constants (seconds). Tracking is already 1-euro filtered — the
-// short tau only bridges the tracker's ~45Hz updates to the render rate.
-// The long tau gives a gentle glide back to neutral when tracking drops,
-// instead of a snap (always animate from the current value).
-const TAU_TRACKING = 0.06;
-const TAU_RETURN = 0.45;
-
-// Piecewise-linear view-scale curve through the three constant knots.
-const viewScaleFor = (z: number): number => {
-  if (z <= DEFAULT_HEAD_Z_CM) {
-    const t = clamp((z - MIN_HEAD_Z_CM) / (DEFAULT_HEAD_Z_CM - MIN_HEAD_Z_CM), 0, 1);
-    return VIEW_SCALE_NEAR + (VIEW_SCALE_NEUTRAL - VIEW_SCALE_NEAR) * t;
-  }
-  const t = clamp((z - DEFAULT_HEAD_Z_CM) / (MAX_HEAD_Z_CM - DEFAULT_HEAD_Z_CM), 0, 1);
-  return VIEW_SCALE_NEUTRAL + (VIEW_SCALE_FAR - VIEW_SCALE_NEUTRAL) * t;
+export const physicalScreenCm = (size: ViewportSize): ScreenDimensionsCm => {
+  const given = Number(new URLSearchParams(window.location.search).get("screencm"));
+  let pxPerCm = CSS_PX_PER_CM;
+  if (given > 0) pxPerCm = window.screen.width / given;
+  else if (MACBOOK_PRO_WIDTHS.includes(window.screen.width)) pxPerCm = 50;
+  return { width: size.width / pxPerCm, height: size.height / pxPerCm };
 };
 
-export const createCameraRig = (): CameraRig => {
-  let cx = 0;
-  let cy = 0;
-  let cz = DEFAULT_HEAD_Z_CM;
+/**
+ * How much the picture grows as you lean in. 0 is a pure window, where things
+ * behind the glass shrink on screen as you approach; 1 is a plain zoom.
+ */
+const LEAN_GROWTH = 0.4;
 
-  return {
-    update(camera, headPose, screen, nearPlane, farPlane, dt) {
-      const tx = headPose?.x ?? 0;
-      const ty = headPose?.y ?? 0;
-      const tz = headPose?.z ?? DEFAULT_HEAD_Z_CM;
+/** Stay clear of the things floating in front of the screen. */
+const MIN_EYE_Z = 30;
 
-      const tau = headPose ? TAU_TRACKING : TAU_RETURN;
-      const k = dt > 0 ? 1 - Math.exp(-dt / tau) : 1;
-      cx += (tx - cx) * k;
-      cy += (ty - cy) * k;
-      cz += (tz - cz) * k;
+// Tuned on a recorded webcam session: cuts tracker-to-camera lag from 90ms to
+// about 30ms. More lead than this overshoots when you change direction.
+const LEAD_SECONDS = 0.04;
+const MAX_HOLD_SECONDS = 0.05;
+const VELOCITY_TAU = 0.08;
+const FOLLOW_TAU = 0.04;
+const RETURN_TAU = 0.45;
 
-      // Mapped view rectangle in the window plane: sized by the zoom curve,
-      // in the aspect of the physical screen.
-      const viewScale = viewScaleFor(cz);
-      const halfW = (screen.width * viewScale) / 2;
-      const halfH = (screen.height * viewScale) / 2;
+/** Leaning right in can hide your face from the webcam; keep the view that long. */
+const LOST_HOLD_SECONDS = 1.5;
 
-      // Lateral offsets, gained and clamped so the frustum never degenerates
-      // into a grazing angle at extreme zoom-in.
-      const px = clamp(cx * PARALLAX_GAIN, -halfW * 0.75, halfW * 0.75);
-      const py = clamp(cy * PARALLAX_GAIN, -halfH * 0.75, halfH * 0.75);
+/** Follows one head axis, looking slightly ahead to hide the tracking delay. */
+const createAxis = (neutral: number) => {
+  let value = neutral;
+  let last: number | null = null;
+  let velocity = 0;
+  let sinceSample = 0;
+  let lostFor = 0;
+  return (sample: number | null, isNew: boolean, dt: number): number => {
+    sinceSample += dt;
+    if (sample === null) {
+      last = null;
+      velocity = 0;
+      lostFor += dt;
+      if (lostFor > LOST_HOLD_SECONDS) value += (neutral - value) * (1 - Math.exp(-dt / RETURN_TAU));
+      return value;
+    }
+    lostFor = 0;
+    if (isNew) {
+      if (last !== null && sinceSample > 0 && sinceSample < 0.25) {
+        const k = 1 - Math.exp(-sinceSample / VELOCITY_TAU);
+        velocity += ((sample - last) / sinceSample - velocity) * k;
+      } else {
+        velocity = 0;
+      }
+      last = sample;
+      sinceSample = 0;
+    }
+    const target = sample + velocity * (LEAD_SECONDS + Math.min(sinceSample, MAX_HOLD_SECONDS));
+    value += (target - value) * (1 - Math.exp(-dt / FOLLOW_TAU));
+    return value;
+  };
+};
 
-      // Eye position in world space. View axis stays perpendicular to the
-      // window plane — the off-axis frustum does the "looking", not rotation.
-      camera.position.set(px, py, cz);
-      camera.rotation.set(0, 0, 0);
+/**
+ * The window illusion: the screen is an opening at z = 0 in a world measured in
+ * centimetres. The camera sits where your eyes are and its view is skewed to
+ * pass exactly through the screen's edges. Things at the glass hold still,
+ * things in front swing against your movement and things behind follow it.
+ * Strength multiplies head movement: 1 is physically exact.
+ */
+export const createWindowCamera = () => {
+  const axisX = createAxis(0);
+  const axisY = createAxis(0);
+  const axisZ = createAxis(DEFAULT_HEAD_Z_CM);
+  let lastPose: HeadPose | null = null;
 
-      const left = ((-halfW - px) * nearPlane) / cz;
-      const right = ((halfW - px) * nearPlane) / cz;
-      const top = ((halfH - py) * nearPlane) / cz;
-      const bottom = ((-halfH - py) * nearPlane) / cz;
+  return (
+    camera: PerspectiveCamera,
+    pose: HeadPose | null,
+    size: ViewportSize,
+    strength: number,
+    dt: number,
+  ): void => {
+    const isNew = pose !== lastPose;
+    lastPose = pose;
+    const x = axisX(pose?.x ?? null, isNew, dt) * strength;
+    const y = axisY(pose?.y ?? null, isNew, dt) * strength;
+    const z = Math.max(axisZ(pose?.z ?? null, isNew, dt), MIN_EYE_Z);
 
-      camera.projectionMatrix.makePerspective(left, right, top, bottom, nearPlane, farPlane);
-      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-    },
+    const screen = physicalScreenCm(size);
+    const lean = Math.pow(z / DEFAULT_HEAD_Z_CM, LEAN_GROWTH);
+    const halfW = (screen.width / 2) * lean;
+    const halfH = (screen.height / 2) * lean;
+    const k = CAMERA_NEAR / z;
+    camera.position.set(x, y, z);
+    camera.rotation.set(0, 0, 0);
+    camera.projectionMatrix.makePerspective(
+      (-halfW - x) * k, (halfW - x) * k, (halfH - y) * k, (-halfH - y) * k,
+      CAMERA_NEAR, CAMERA_FAR,
+    );
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   };
 };

@@ -23,6 +23,7 @@ const saveMeasurements = (): Plugin => ({
 
 export default defineConfig({
   plugins: [saveMeasurements()],
+  worker: { format: "es" },
   resolve: {
     alias: {
       "@": "/src",

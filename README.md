@@ -33,19 +33,24 @@ pnpm preview
 
 ## Foundation Modules
 
-- `src/core/tracker.ts` — webcam + Face Landmarker pipeline, calibrated pose estimation, 1-euro filtering, face-count gating
-- `src/core/camera.ts` — camera rig: head-positioned eye + off-axis frustum (the window illusion)
+- `src/core/tracker.ts` — webcam to head position: calibrated pose estimation, 1-euro filtering, face-count gating
+- `src/core/face-tracking.ts` — runs the Face Landmarker in a worker (`face-worker.ts`), so detection never holds up drawing
+- `src/core/camera.ts` — puts the camera at your eyes and skews its view to the screen edges (the window illusion)
 - `src/core/renderer.ts` — renderer bootstrap, resize handling, and RAF loop
+- `src/worlds/space.ts` — the space world, a shallow box behind the screen
+- `src/core/space-sound.ts` — generated sound for space, driven by head movement
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay
 
 ## Projection Model
 
 World convention: 1 unit = 1 cm, the screen plane is z=0 with the viewport
-rectangle centred on the origin, and scenes live behind it (z < 0). Every frame
+rectangle centred on the origin, and scenes live mostly behind it (z < 0). Every frame
 the camera is placed at the head's physical position and the frustum is skewed
 so the near plane maps exactly onto the screen rectangle. The physical viewport
-size is derived from CSS pixels (96/inch); the tracker calibrates its neutral
+size is known for MacBook Pro screens and otherwise assumes 96 CSS px/inch (set
+`?screencm=<screen width>` to correct it). Up/down arrows or `?strength=` change
+how strongly the view reacts (1 = physically exact). The tracker calibrates its neutral
 pose over the first ~0.7s of stable tracking, so sit naturally when granting
 camera access.
 
