@@ -5,6 +5,8 @@ interface OverlayApi {
   update(frameState: FrameState, fps: number): void;
   /** A message is on screen right now. */
   readonly busy: boolean;
+  /** Something more pressing than the camera to say; null goes back to normal. */
+  setNotice(message: string | null): void;
   toggleDebug(): void;
   destroy(): void;
 }
@@ -34,6 +36,7 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
   let noFaceSince = 0;
   let currentMessage = "";
   let hideAt = 0;
+  let notice: string | null = null;
 
   const setMessage = (message: string): void => {
     if (message === currentMessage) {
@@ -74,7 +77,7 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
 
   return {
     update(frameState, fps) {
-      setMessage(messageFor(frameState));
+      setMessage(notice ?? messageFor(frameState));
 
       if (!showDebug) return;
       const raw = frameState.rawHeadPose;
@@ -88,6 +91,9 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
     },
     get busy() {
       return toast.classList.contains("visible");
+    },
+    setNotice(message) {
+      notice = message;
     },
     toggleDebug() {
       showDebug = !showDebug;

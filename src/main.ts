@@ -25,7 +25,18 @@ if (!appRoot) {
   throw new Error("App root #app not found.");
 }
 
-const runtime = createRendererRuntime(appRoot);
+const startRenderer = (): ReturnType<typeof createRendererRuntime> => {
+  try {
+    return createRendererRuntime(appRoot);
+  } catch (error) {
+    const message = document.createElement("div");
+    message.className = "hud-toast visible";
+    message.textContent = "Funsies needs 3D graphics. Turn on graphics acceleration in your browser's settings, then reload.";
+    appRoot.appendChild(message);
+    throw error;
+  }
+};
+const runtime = startRenderer();
 const tracker = new HeadTracker();
 const handTracker = new HandTracker();
 const placeCamera = createWindowCamera();
@@ -117,8 +128,12 @@ const parseModeFromUrl = (): AppMode => {
 
 let activeMode: AppMode = parseModeFromUrl();
 let world = worldFactory[activeMode]();
-world.init(runtime.ctx);
-world.resize(runtime.size);
+const openWorld = (): Promise<void> => {
+  const ready = world.init(runtime.ctx);
+  world.resize(runtime.size);
+  return runtime.prepare(ready);
+};
+const firstWorldReady = openWorld();
 
 // ─── Strength ([ and ] keys, or ?strength=) ─────────────────────────────────
 
@@ -137,6 +152,16 @@ const changeStrength = (by: number): void => {
 };
 
 const overlay = createOverlay(appRoot, urlParams.get("debug") === "1");
+
+const SOFTWARE_NOTICE_MS = 12_000;
+const slowStart = window.setTimeout(() => overlay.setNotice("Getting space ready…"), 1000);
+void firstWorldReady.then(() => {
+  window.clearTimeout(slowStart);
+  overlay.setNotice(runtime.software
+    ? "Your browser isn't using your graphics card, so this will be slow. Turn on graphics acceleration in its settings."
+    : null);
+  if (runtime.software) window.setTimeout(() => overlay.setNotice(null), SOFTWARE_NOTICE_MS);
+});
 
 let measurement: { update(dt: number, state: FrameState): void } | null = null;
 if (import.meta.env.DEV && urlParams.get("measure") === "1") {
@@ -248,8 +273,7 @@ const switchWorld = (nextMode: AppMode): void => {
   world.dispose();
   activeMode = nextMode;
   world = worldFactory[activeMode]();
-  world.init(runtime.ctx);
-  world.resize(runtime.size);
+  void openWorld();
 };
 
 const handleKeySwitch = (event: KeyboardEvent): void => {

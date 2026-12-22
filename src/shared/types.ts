@@ -76,13 +76,16 @@ export interface AppContext {
   scene: Scene;
   camera: PerspectiveCamera;
   renderer: WebGLRenderer;
+  /** No graphics card to draw with, so keep big one-off jobs small. */
+  software: boolean;
   setBloom(profile: BloomProfile | null): void;
   /** null restores the default (space) grade. */
   setGrade(profile: GradeProfile | null): void;
 }
 
 export interface SceneModule {
-  init(ctx: AppContext): void;
+  /** May return a promise for anything that has to be ready before the first picture. */
+  init(ctx: AppContext): Promise<void> | void;
   /** Returns what the player just managed to do, so hints can stop explaining it. */
   update(dt: number, frameState: FrameState): Skill[] | void;
   resize(size: ViewportSize): void;

@@ -1,14 +1,17 @@
 import {
   AdditiveBlending,
   BackSide,
+  Camera,
   Color,
   Data3DTexture,
   DataUtils,
   HalfFloatType,
   LinearFilter,
   Mesh,
+  PlaneGeometry,
   RedFormat,
   RepeatWrapping,
+  Scene,
   ShaderMaterial,
   SphereGeometry,
   Vector3,
@@ -18,7 +21,6 @@ import {
   type Texture,
   type WebGLRenderer,
 } from "three";
-import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 
 /** Towards the sun. The camera never turns, so this holds in view space too. */
 export const SUN_DIRECTION = new Vector3(-50, 40, 75).normalize();
@@ -303,9 +305,12 @@ const SKY_MAPPING = /* glsl */ `
 /** Which way the Milky Way lies: at right angles to this. */
 export const GALAXY_POLE = new Vector3(-0.42, 0.88, 0.2).normalize();
 
+const SKY_STRIPS = 16;
+
 /** The Milky Way: starlight too faint to tell apart, and the dust in front of it. Painted once at the start, so it costs nothing after. */
-export const createNebula = (renderer: WebGLRenderer): { material: ShaderMaterial; dispose(): void } => {
-  const target = new WebGLRenderTarget(4096, 2048, {
+export const createNebula = (renderer: WebGLRenderer, width: number): { material: ShaderMaterial; painted: Promise<void>; dispose(): void } => {
+  const height = width / 2;
+  const target = new WebGLRenderTarget(width, height, {
     depthBuffer: false,
     minFilter: LinearFilter,
     magFilter: LinearFilter,
@@ -337,13 +342,32 @@ export const createNebula = (renderer: WebGLRenderer): { material: ShaderMateria
         gl_FragColor = vec4(sqrt(color) + (hash31(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0, 1.0);
       }`,
   });
-  const quad = new FullScreenQuad(paint);
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  quad.render(renderer);
-  renderer.setRenderTarget(before);
-  quad.dispose();
-  paint.dispose();
+  // Painting it all in one go can hang a weak graphics card, so it is prepared in
+  // the background and then painted a strip at a time.
+  let disposed = false;
+  const canvas = new Mesh(new PlaneGeometry(2, 2), paint);
+  canvas.frustumCulled = false;
+  const easel = new Scene().add(canvas);
+  const eye = new Camera();
+  const withTarget = <T>(run: () => T): T => {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    const result = run();
+    renderer.setRenderTarget(before);
+    return result;
+  };
+  const paintSky = async (): Promise<void> => {
+    await withTarget(() => renderer.compileAsync(easel, eye));
+    const strip = height / SKY_STRIPS;
+    target.scissorTest = true;
+    for (let i = 0; i < SKY_STRIPS && !disposed; i++) {
+      target.scissor.set(0, i * strip, width, strip);
+      withTarget(() => renderer.render(easel, eye));
+      await new Promise((resolve) => setTimeout(resolve, 8));
+    }
+    canvas.geometry.dispose();
+    paint.dispose();
+  };
 
   return {
     material: new ShaderMaterial({
@@ -361,7 +385,11 @@ export const createNebula = (renderer: WebGLRenderer): { material: ShaderMateria
           gl_FragColor = vec4(root * root, 1.0);
         }`,
     }),
-    dispose: () => target.dispose(),
+    painted: paintSky(),
+    dispose: () => {
+      disposed = true;
+      target.dispose();
+    },
   };
 };
 

@@ -68,7 +68,7 @@ const createRandom = (seed: number) => (): number => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-const createScene = (renderer: WebGLRenderer) => {
+const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const random = createRandom(7);
   const range = (min: number, max: number): number => min + random() * (max - min);
 
@@ -360,7 +360,7 @@ const createScene = (renderer: WebGLRenderer) => {
   group.add(nearStars.points);
   addPoints(300, 6, -70, 0.09, 0xc9b8a4, 0.35);
 
-  const nebula = createNebula(renderer);
+  const nebula = createNebula(renderer, software ? 1024 : 4096);
   const sky = new Mesh(...own(new SphereGeometry(230, 48, 32), nebula.material));
   const skyPivot = new Group();
   skyPivot.position.z = 50;
@@ -496,6 +496,7 @@ const createScene = (renderer: WebGLRenderer) => {
 
   return {
     group,
+    ready: nebula.painted,
     places,
     grabbables,
     /** Fit the box to the screen, so its walls start at the edges. Upright phones get a closer look. */
@@ -553,11 +554,12 @@ export const createSpaceWorld = (): SceneModule => {
       ctx = context;
       ctx.renderer.shadowMap.enabled = true;
       ctx.setBloom(spaceBloomProfile);
-      scene = createScene(ctx.renderer);
+      scene = createScene(ctx.renderer, ctx.software);
       ctx.scene.add(scene.group);
       sound = createSpaceSound(scene.places);
       grab = createGrab(scene.grabbables);
       grabSwitch = createGrabSwitch();
+      return scene.ready;
     },
 
     update(dt, { trackerStatus, hands, pointer = false, active = false, commands = [] }) {

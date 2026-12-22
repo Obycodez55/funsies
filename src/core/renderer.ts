@@ -1,6 +1,8 @@
 import {
   ACESFilmicToneMapping,
   HalfFloatType,
+  type Mesh,
+  type Object3D,
   PerspectiveCamera,
   Scene,
   ShaderMaterial,
@@ -79,8 +81,29 @@ const FinishShader = {
  */
 const MAX_PIXELS = IS_TOUCH ? 1_100_000 : 3_000_000;
 
+/**
+ * What to give up, in order, once a screen's extra sharpness is gone: smooth
+ * edges first, then detail, then glow. Shadows stay: turning them off would mean
+ * preparing every material again, which is the very freeze this avoids.
+ */
+const SAVINGS = [
+  { scale: 1, samples: 4, bloom: true },
+  { scale: 0.85, samples: 0, bloom: true },
+  { scale: 0.65, samples: 0, bloom: true },
+  { scale: 0.45, samples: 0, bloom: false },
+];
+const MOST_SAVING = SAVINGS.length - 1;
+/** A frame this slow means a long way to go, so don't take it one step at a time. */
+const CRAWLING_SECONDS = 0.1;
+/** Give up waiting for materials after this long, and draw anyway. */
+const PREPARE_LIMIT_MS = 30_000;
+
 export interface RendererRuntime {
   ctx: AppContext;
+  /** The browser is drawing with the processor, because it can't use a graphics card. */
+  software: boolean;
+  /** Nothing is drawn until this has everything in the scene ready, without holding up the page. */
+  prepare(world: Promise<void> | void): Promise<void>;
   size: ViewportSize;
   /** Main-thread time spent on the last frame (update + draw calls). */
   stats: { cpuMs: number };
@@ -106,7 +129,12 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   renderer.setClearColor(0x06090f);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
-  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 });
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const gpuInfo = gl.getExtension("WEBGL_debug_renderer_info");
+  const software = gpuInfo !== null &&
+    /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)));
+  let saving = software ? MOST_SAVING : 0;
+  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: SAVINGS[saving]!.samples });
   const bloom = createBloom();
   let bloomOn = false;
   const finish = new ShaderMaterial(FinishShader);
@@ -116,11 +144,97 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const finishQuad = new FullScreenQuad(finish);
 
   const draw = (): void => {
+    const glowing = bloomOn && SAVINGS[saving]!.bloom;
+    finish.uniforms.uBloom!.value = glowing ? 1 : 0;
     renderer.setRenderTarget(sceneTarget);
     renderer.render(scene, camera);
-    if (bloomOn) bloom.render(renderer, sceneTarget.texture);
+    if (glowing) bloom.render(renderer, sceneTarget.texture);
     renderer.setRenderTarget(null);
     finishQuad.render(renderer);
+  };
+
+  /** Materials are built for where they will be drawn, so point there first. */
+  const forScene = <T>(run: () => T): T => {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(sceneTarget);
+    const result = run();
+    renderer.setRenderTarget(before);
+    return result;
+  };
+
+  const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
+
+  /** Resolves once the graphics card has done everything asked of it so far. */
+  const caughtUp = async (): Promise<void> => {
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!fence) return;
+    const giveUpAt = performance.now() + 5000;
+    do await breathe();
+    while (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED && performance.now() < giveUpAt);
+    gl.deleteSync(fence);
+  };
+
+  /** One object for each material in the scene. */
+  const oneOfEach = (): Object3D[] => {
+    const seen = new Set<unknown>();
+    const objects: Object3D[] = [];
+    scene.traverse((object) => {
+      const { material } = object as Partial<Mesh>;
+      if (!material || seen.has(material)) return;
+      seen.add(material);
+      objects.push(object);
+    });
+    return objects;
+  };
+
+  /**
+   * Graphics cards do their last preparations when something is first drawn. Doing
+   * that for the whole scene at once can stop a weak one for seconds, so draw each
+   * kind of thing by itself first, where nobody sees it.
+   */
+  const rehearse = async (current: () => boolean): Promise<void> => {
+    const HIDDEN_LAYER = 31;
+    const drawn: Object3D[] = [];
+    scene.traverse((object) => {
+      if ((object as Partial<Mesh>).material) drawn.push(object);
+    });
+    for (const object of oneOfEach()) {
+      if (!current()) return;
+      // Nothing is hidden while the page gets its turn, in case the scene changes.
+      const layers = drawn.map((other) => other.layers.mask);
+      const culled = object.frustumCulled;
+      for (const other of drawn) if (other !== object) other.layers.set(HIDDEN_LAYER);
+      object.frustumCulled = false;
+      forScene(() => renderer.render(scene, camera));
+      object.frustumCulled = culled;
+      drawn.forEach((other, i) => (other.layers.mask = layers[i]!));
+      await caughtUp();
+    }
+  };
+
+  const prepareMaterials = async (current: () => boolean): Promise<void> => {
+    if (gl.getExtension("KHR_parallel_shader_compile")) {
+      // Not compileAsync: it breaks if the scene is thrown away while it waits.
+      forScene(() => renderer.compile(scene, camera));
+      type Program = { isReady(): boolean };
+      const waiting = (): boolean =>
+        ((renderer.info.programs ?? []) as unknown as Program[]).some((program) => !program.isReady());
+      while (current() && waiting()) await breathe();
+      return;
+    }
+    // Without that, the browser stops the page until everything asked for so far
+    // is ready. Ask for one at a time, so the page can answer in between.
+    let known = 0;
+    for (const object of oneOfEach()) {
+      if (!current()) return;
+      forScene(() => renderer.compile(object, camera, scene));
+      const programs = renderer.info.programs ?? [];
+      if (programs.length === known) continue;
+      programs.slice(known).forEach((program) => program.getUniforms());
+      known = programs.length;
+      await breathe();
+    }
   };
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -140,17 +254,22 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
 
   let pace = 60;
 
-  // Resolution governor: start sharp, step down if the machine can't hold ~45fps.
+  // Quality governor: start sharp, step down if the machine can't keep up.
   let maxDpr = 2;
   let slowTime = 0;
   const governResolution = (dt: number): void => {
-    if (dt <= 0 || dt > 0.25 || pace < 60) return; // tab was hidden, first frame, or resting
-    slowTime = dt > 1 / 43 ? slowTime + dt : Math.max(0, slowTime - dt * 2);
-    if (slowTime > 1.5 && size.dpr > 1) {
-      maxDpr = Math.max(1, size.dpr - 0.25);
-      slowTime = 0;
-      syncSize();
-    }
+    if (dt <= 0 || pace < 30) return; // first frame, or nobody there
+    // One long pause isn't a slow machine, so no single frame counts for much.
+    slowTime = dt > 1.4 / pace ? slowTime + Math.min(dt, 0.4) : Math.max(0, slowTime - dt * 2);
+    if (slowTime < 1.5) return;
+    slowTime = 0;
+    if (dt > CRAWLING_SECONDS && saving < MOST_SAVING) {
+      maxDpr = 1;
+      saving = MOST_SAVING;
+    } else if (size.dpr > 1) maxDpr = Math.max(1, size.dpr - 0.25);
+    else if (saving < MOST_SAVING) saving++;
+    else return;
+    syncSize();
   };
 
   const syncSize = (): void => {
@@ -167,23 +286,38 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     size.dpr = dpr;
 
     camera.aspect = width / Math.max(height, 1);
-    renderer.setPixelRatio(dpr);
+    const { scale, samples } = SAVINGS[saving]!;
+    if (sceneTarget.samples !== samples) {
+      sceneTarget.dispose();
+      sceneTarget.samples = samples;
+    }
+    renderer.setPixelRatio(dpr * scale);
     renderer.setSize(width, height, false);
-    const pixelWidth = Math.max(1, Math.floor(width * dpr));
-    const pixelHeight = Math.max(1, Math.floor(height * dpr));
+    const pixelWidth = Math.max(1, Math.floor(width * dpr * scale));
+    const pixelHeight = Math.max(1, Math.floor(height * dpr * scale));
     sceneTarget.setSize(pixelWidth, pixelHeight);
     bloom.setSize(pixelWidth, pixelHeight);
   };
 
+  let prepared = true;
+  let preparation = 0;
+
+  // Time spent hidden isn't a slow frame.
+  const handleVisibility = (): void => {
+    lastTs = 0;
+  };
+  document.addEventListener("visibilitychange", handleVisibility);
+
   const loop = (ts: number): void => {
     // The margin lets a screen refresh that is a touch early still count.
-    if (lastTs !== 0 && ts - lastTs < 800 / pace) {
+    // Struggling machines aim for fewer frames, leaving time for everything else.
+    if (lastTs !== 0 && ts - lastTs < 800 / (saving === MOST_SAVING ? Math.min(pace, 30) : pace)) {
       rafId = window.requestAnimationFrame(loop);
       return;
     }
     const dt = lastTs === 0 ? 0 : (ts - lastTs) / 1000;
     lastTs = ts;
-    governResolution(dt);
+    if (prepared) governResolution(dt);
     // Static grain under reduced motion — the flicker is the motion.
     if (!reducedMotion) {
       finish.uniforms.uTime!.value = ts / 1000;
@@ -191,7 +325,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     try {
       const startedAt = performance.now();
       frameHandler?.(dt);
-      draw();
+      if (prepared) draw();
       stats.cpuMs = performance.now() - startedAt;
     } catch (error) {
       console.error("[renderer] frame loop crashed:", error);
@@ -210,7 +344,6 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
 
   const setBloom: AppContext["setBloom"] = (profile) => {
     bloomOn = profile !== null;
-    finish.uniforms.uBloom!.value = bloomOn ? 1 : 0;
     if (profile) bloom.setProfile(profile);
   };
 
@@ -223,7 +356,23 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   return {
-    ctx: { scene, camera, renderer, setBloom, setGrade },
+    ctx: { scene, camera, renderer, software, setBloom, setGrade },
+    software,
+    async prepare(world) {
+      prepared = false;
+      const mine = ++preparation;
+      const current = (): boolean => mine === preparation;
+      const materials = prepareMaterials(current).then(() => rehearse(current));
+      const limit = new Promise((resolve) => window.setTimeout(resolve, PREPARE_LIMIT_MS));
+      try {
+        await Promise.race([Promise.all([materials, world]), limit]);
+      } catch (error) {
+        console.error("[renderer] could not prepare in the background:", error);
+      }
+      if (mine !== preparation) return; // another scene has taken over
+      lastTs = 0;
+      prepared = true;
+    },
     size,
     stats,
     setFrameHandler(handler) {
@@ -256,6 +405,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     dispose() {
       this.stop();
       window.removeEventListener("resize", handleResize);
+      document.removeEventListener("visibilitychange", handleVisibility);
       sceneTarget.dispose();
       bloom.dispose();
       finish.dispose();
