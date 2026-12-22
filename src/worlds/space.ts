@@ -28,9 +28,12 @@ import type { PerspectiveCamera, WebGLRenderer } from "three";
 import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
-import { clamp } from "../shared/math";
+import { clamp, smooth } from "../shared/math";
 import { spaceBloomProfile } from "../shared/postfx";
 import type { AppContext, Command, HandPose, SceneModule, Skill } from "../shared/types";
+import { createBeacon, createEarthDive, EARTH_FACING } from "./earth-dive";
+import { blink } from "./fall-path";
+import { createPush } from "./push";
 import { createGrab, type Grabbable, type GrabEvents } from "./grab";
 import { createBelt } from "./belt";
 import { createGrabSwitch } from "./grab-switch";
@@ -87,8 +90,15 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const clock = { value: 0 };
 
   const loader = new TextureLoader();
+  let disposed = false;
+  let toLoad = 0;
   const load = (file: string): Texture => {
-    const texture = loader.load(`/textures/${file}`);
+    toLoad++;
+    // Sent to the graphics chip as soon as it lands, not when it is first seen.
+    const texture = loader.load(`/textures/${file}`, (landed) => {
+      toLoad--;
+      if (!disposed) renderer.initTexture(landed);
+    }, undefined, () => toLoad--);
     texture.colorSpace = SRGBColorSpace;
     texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
     textures.push(texture);
@@ -101,7 +111,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   };
 
   // ─── Light: one hard sun from the upper left, almost nothing in the shade ───
-  const sun = new DirectionalLight(0xfff1dc, 2.3);
+  const sun = new DirectionalLight(0xfff1dc, SUNLIGHT);
   sun.target.position.set(0, 0, -45);
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIRECTION, 98.6);
   sun.castShadow = true;
@@ -128,7 +138,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     }
     dressPlanet(planet.material, look, clock);
     if (look.hazeAmount > 0.15) {
-      const air = createAtmosphere(sphere, look.haze, look.hazeAmount * 0.9, look.clouds ? 0.07 : 0.05);
+      const air = createAtmosphere(sphere, look.haze, look.hazeAmount * 0.9, look.clouds ? 0.07 : 0.05, look.sun, look.air);
       materials.push(air.material as Material);
       planet.add(air);
     }
@@ -154,10 +164,17 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   mars.material.color.setRGB(0.84, 0.93, 1.1);
   const neptune = addPlanet("2k_neptune.jpg", 1.5, [-5, 1.1, -48], { haze: 0x5b8cff, hazeAmount: 0.4, grain: 0.14, banded: true, flow: 0.004 });
   neptune.material.color.setRGB(3, 2.3, 1.6); // its texture is very dark
+  const earthSun = { value: SUN_DIRECTION.clone() };
+  const earthClose = { value: 0 };
+  const earthAir = { value: 1 };
   const earth = addPlanet("2k_earth_daymap.jpg", 2.8, [17, 8, -58], {
     haze: 0x4f9dff, hazeAmount: 0.75, grain: 0.35,
-    clouds: load("2k_earth_clouds.jpg"), lights: load("2k_earth_nightmap.jpg"),
+    clouds: load("2k_earth_clouds.jpg"), lights: load("2k_earth_nightmap.jpg"), sun: earthSun, close: earthClose, air: earthAir,
   }, 0.4);
+  const beacon = createBeacon();
+  geometries.push(beacon.geometry);
+  materials.push(beacon.material);
+  earth.add(beacon.points);
   const jupiter = addPlanet("2k_jupiter.jpg", 8, [-29, 12.5, -105], { haze: 0xd8b590, hazeAmount: 0.2, grain: 0.25, banded: true, flow: 0.0035 });
   // It goes round Earth: see "The Moon's path".
   const moonMap = "2k_moon.jpg";
@@ -211,7 +228,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const abyss = createBlackHole(sphere, clock);
   const blackHole = addSight(abyss, 9, onMap(54, 6, -80));
   blackHole.rotation.set(0.2, 0, -0.32);
-  const galaxy = addSight(createGalaxy(createRandom(11), clock), 9, onMap(30, -31, -100));
+  const galaxyLight = { value: 1 };
+  const galaxy = addSight(createGalaxy(createRandom(11), clock, galaxyLight), 9, onMap(30, -31, -100));
   galaxy.rotation.set(-0.95, 0.3, 0.2);
 
   const inner = 5.4;
@@ -241,6 +259,9 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   saturnSystem.add(ring);
 
   // ─── Asteroids ──────────────────────────────────────────────────────────────
+  /** Everything loose around you, which rushes past when you fly on ahead. */
+  const foreground = new Group();
+  group.add(foreground);
   const rockMaterial = new MeshStandardMaterial({ roughness: 1 });
   dressRock(rockMaterial, clock);
   const makeRock = (detail: number): BufferGeometry => {
@@ -283,7 +304,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       axis: new Vector3(range(-1, 1), range(-1, 1), range(-1, 1)).normalize(),
       speed: range(0.03, 0.14) / Math.max(radius, 0.5),
     });
-    group.add(rock);
+    foreground.add(rock);
     allRocks.push(rock);
     return rock;
   };
@@ -329,7 +350,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   }
   rubble.castShadow = rubble.receiveShadow = true;
   rubble.frustumCulled = false;
-  group.add(rubble);
+  foreground.add(rubble);
 
   // ─── Stars, dust and the far sky ────────────────────────────────────────────
   const canvas = document.createElement("canvas");
@@ -346,7 +367,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
   const addPoints = (
     count: number, near: number, far: number, size: number, color: number, opacity: number,
-  ): void => {
+  ): Points => {
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const z = range(far, near);
@@ -359,9 +380,13 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       map: dot, size, color, opacity, transparent: true, depthWrite: false,
     });
     driftPoints(material, clock, 1.6);
-    group.add(new Points(...own(geometry, material)));
+    const points = new Points(...own(geometry, material));
+    foreground.add(points);
+    return points;
   };
   const starShift = new Vector2();
+  /** Dark until you arrive. */
+  const skyLight = { value: 1 };
   const nearStars = createStars(
     1300,
     random,
@@ -371,13 +396,14 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       return { position: new Vector3(view.w * range(-1.9, 1.9), view.h * range(-1.9, 1.9), z), strength: 1 };
     },
     { shift: starShift, width: (DESIGN_WIDTH_CM / 2) * 1.9, height: (DESIGN_HEIGHT_CM / 2) * 1.9, eyeZ: DEFAULT_HEAD_Z_CM },
+    skyLight,
   );
   geometries.push(nearStars.geometry);
   materials.push(nearStars.material);
   group.add(nearStars.points);
-  addPoints(300, 6, -70, 0.09, 0xc9b8a4, 0.35);
+  const dust = addPoints(300, 6, -70, 0.09, 0xc9b8a4, 0.35);
 
-  const nebula = createNebula(renderer, software ? 1024 : 4096);
+  const nebula = createNebula(renderer, software ? 1024 : 4096, skyLight);
   const sky = new Mesh(...own(new SphereGeometry(230, 48, 32), nebula.material));
   const skyPivot = new Group();
   skyPivot.position.z = 50;
@@ -391,7 +417,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       band = Math.exp(-Math.pow(position.dot(GALAXY_POLE), 2) * 30);
     } while (random() > 0.22 + 0.78 * band);
     return { position: position.multiplyScalar(220), strength: 0.3 };
-  }, null);
+  }, null, skyLight);
   geometries.push(farStars.geometry);
   materials.push(farStars.material);
   skyPivot.add(farStars.points);
@@ -445,10 +471,10 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   let arrangedY = heroAt.y;
   let arrangedZoom = 1;
 
-  const arrange = (): void => {
+  const arrange = (force = false): void => {
     const { x, y } = travel.at;
     const { zoom } = travel;
-    if (x === arrangedX && y === arrangedY && zoom === arrangedZoom) return;
+    if (!force && x === arrangedX && y === arrangedY && zoom === arrangedZoom) return;
     arrangedZoom = zoom;
     arrangedX = x;
     arrangedY = y;
@@ -512,6 +538,112 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     }
   };
 
+  const flow = (dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null> = [], holdingHole = false): number => {
+    moveMoon(dt);
+    bringBack(dt);
+    return belt.update(dt, {
+      camera,
+      hands,
+      movedX: travel.at.x - heroAt.x,
+      // Going down, the belt must not climb over what you came to see, and it
+      // makes room for a planet that has grown past it.
+      dropY: Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4,
+      hunger: travel.nearness(holeStop),
+      holdingHole,
+    });
+  };
+
+  // ─── Going down to Earth ────────────────────────────────────────────────────
+  const dive = createEarthDive();
+  const diveFrom = new Vector3();
+  const earthWas = new Quaternion();
+  const noTurn = new Quaternion();
+  const skyTurn = new Quaternion();
+  let departed = 0;
+  /** Seconds here without going down. */
+  let searching = 0;
+  /** How strongly Earth turns its dark side with the light towards you. */
+  let turning = 0;
+  let turnedByHand = 0;
+
+  const faceLight = (dt: number, handled: boolean): void => {
+    searching += dt;
+    turnedByHand = handled ? 1.5 : Math.max(0, turnedByHand - dt);
+    const near = travel.nearness(earthStop);
+    const wanted = turnedByHand > 0 ? 0 : Math.max(near * near, smooth(50, 60, searching));
+    turning += (wanted - turning) * (1 - Math.exp(-dt / 0.5));
+    if (turning > 0.001) earth.quaternion.slerp(EARTH_FACING, 1 - Math.exp(-dt * 1.7 * turning));
+    // Small at first; the longer it goes unnoticed, the more it stands out.
+    const notice = smooth(20, 80, searching);
+    const lit = blink(clock.value);
+    beacon.set(26 + 26 * near + 34 * notice * lit, (0.16 + lit * (1 + 0.8 * notice)) * (0.75 + 0.45 * near));
+  };
+
+  /** Part-way to the ground: 0 leaves space as it was. */
+  const depart = (way: number): void => {
+    if (way === 0 && departed === 0) return;
+    if (departed === 0) earthWas.copy(earth.quaternion);
+    departed = way;
+    arrange(true);
+    moveMoon(0);
+    dive.update(way, diveFrom.copy(earth.position), earth.scale.x);
+    // The Moon keeps its place beside Earth as it grows, and is off the screen before the cloud.
+    const grown = dive.radius / earth.scale.x;
+    moon.visible = way < 0.26;
+    moon.position.set(dive.centre.x + moonOffset.x * grown, dive.centre.y + moonOffset.y * grown, dive.centre.z + Math.min(moonOffset.z, 0));
+    moon.scale.multiplyScalar(grown);
+    earth.position.copy(dive.centre);
+    earth.scale.setScalar(dive.radius);
+    earth.quaternion.slerpQuaternions(earthWas, EARTH_FACING, smooth(0, 0.12, way)).premultiply(dive.round);
+    // Lying flat on the ground this close, the light would be cut in half by it.
+    beacon.material.depthTest = way < 0.1;
+    earth.castShadow = way === 0;
+    earthSun.value.copy(SUN_DIRECTION).applyQuaternion(dive.round);
+    earthClose.value = smooth(0.12, 0.34, way);
+    // The rim burns brighter as you skim it, and the day is behind you by the time you reach the cloud.
+    const behind = 1 - smooth(0.25, 0.35, way);
+    earthAir.value = (1 + 1.8 * smooth(0.06, 0.22, way)) * behind;
+    sun.intensity = SUNLIGHT * behind;
+    beacon.set(52 + 90 * smooth(0.05, 0.4, way), 0.5 + blink(clock.value) + 1.2 * smooth(0.05, 0.3, way));
+    sun.position.copy(sun.target.position).addScaledVector(earthSun.value, 98.6);
+
+    const speed = smooth(0, 0.36, way) * way;
+    foreground.position.z = speed * 620;
+    foreground.scale.set(1 + speed * 1.6, 1 + speed * 1.6, 1);
+    for (const s of stops) {
+      if (s === earthStop) continue;
+      s.object.visible = way < 0.26;
+      s.object.position.x += (s.object.position.x - diveFrom.x) * way * 14;
+      s.object.position.y += (s.object.position.y - diveFrom.y) * way * 14;
+    }
+    skyPivot.quaternion.premultiply(skyTurn.slerpQuaternions(noTurn, dive.round, 0.3));
+  };
+
+  /**
+   * Still this far off, in cm: everything is where it belongs, seen from further
+   * back. Shrunk towards the middle rather than moved, so it stays in range.
+   */
+  const approach = (away: number, light: number): void => {
+    arrange(true);
+    moveMoon(0);
+    skyLight.value = light;
+    meteors.object.visible = away === 0;
+    for (const object of [...stops.map((s) => s.object), moon]) {
+      const { position } = object;
+      const distance = DEFAULT_HEAD_Z_CM - position.z;
+      const small = distance / (distance + away);
+      object.visible = away < 4000;
+      position.x *= small;
+      position.y *= small;
+      object.scale.multiplyScalar(small);
+    }
+    // Its stars never draw smaller than a dot, so they dim instead as they crowd together.
+    galaxyLight.value = Math.pow(160 / (160 + away), 2);
+    foreground.scale.setScalar(DEFAULT_HEAD_Z_CM / (DEFAULT_HEAD_Z_CM + away));
+    foreground.visible = away < 4000;
+    dust.visible = away < 40;
+  };
+
   const places: SoundPlaces = {
     planets: [jupiter, saturn, earth, uranus, venus, mars, neptune, enceladus],
     hero: saturn,
@@ -559,36 +691,47 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       belt.drop(rock, () => lost.set(rock, { ...lost.get(rock)!, backIn: ROCK_GONE_SECONDS }));
     },
     travel,
+    earth,
+    /** Earth is in the middle and has come to rest there. */
+    get atEarth(): boolean {
+      return travel.nearness(earthStop) > 0.985;
+    },
+    faceLight,
+    /** The Moon and the belt keep going, whatever you are doing. */
+    flow,
+    depart,
+    approach,
+    get loaded(): boolean {
+      return toLoad === 0;
+    },
+    /** For the way back: Earth is already turned the right way. */
+    settle(): void {
+      earthWas.copy(EARTH_FACING);
+      searching = 0;
+    },
     update(dt: number): void {
       clock.value += dt;
       meteors.update(dt);
       for (const s of spinning) s.object.rotateOnAxis(s.axis, s.speed * dt);
     },
-    /** Pull space by a share of the screen, or zoom; left alone it glides to rest. Returns the size of anything the black hole swallowed. */
-    move(dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null>, { space: pull, zoom, interrupted, held }: GrabEvents): number {
+    /**
+     * Pull space by a share of the screen, or zoom; left alone it glides to rest. Returns how far
+     * past the closest zoom you went, and the size of anything the black hole swallowed.
+     */
+    move(dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null>, { space: pull, zoom, interrupted, held }: GrabEvents) {
       const reach = heroDistance / group.scale.x / travel.zoom;
       if (interrupted) travel.halt();
-      travel.updateZoom(dt, zoom);
+      const past = travel.updateZoom(dt, zoom);
       travel.update(dt, pull && {
         x: (pull.x * reach) / camera.projectionMatrix.elements[0]!,
         y: (pull.y * reach) / camera.projectionMatrix.elements[5]!,
         seen: pull.seen,
       });
       arrange();
-      moveMoon(dt);
-      bringBack(dt);
-      return belt.update(dt, {
-        camera,
-        hands,
-        movedX: travel.at.x - heroAt.x,
-        // Going down, the belt must not climb over what you came to see, and it
-        // makes room for a planet that has grown past it.
-        dropY: Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4,
-        hunger: travel.nearness(holeStop),
-        holdingHole: held === blackHole,
-      });
+      return { past, swallowed: flow(dt, camera, hands, held === blackHole) };
     },
     dispose(): void {
+      disposed = true;
       group.removeFromParent();
       sun.shadow.map?.dispose();
       rubble.dispose();
@@ -600,7 +743,23 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
 const SOUND_FADE_SECONDS = 1.8;
 
-export const createSpaceWorld = (): SceneModule => {
+const SUNLIGHT = 2.3;
+
+/** How hard to push past the closest view of Earth before you fall, as zoom. */
+const PUSH_NEEDED = Math.log(1.75);
+
+export interface SpaceWorld extends SceneModule {
+  sleep(asleep: boolean): void;
+  /** Part-way down to Earth, 0 to 1. */
+  depart(way: number): void;
+  /** Still this far off, in cm, on the way in from the first page; `light` is how much of the sky shows. */
+  approach(away: number, light: number): void;
+  /** Every picture is here and ready to draw. */
+  readonly ready: boolean;
+}
+
+/** `goIn` is called when you go down to Earth; it says whether you can yet. */
+export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
   let ctx: AppContext | null = null;
   let scene: ReturnType<typeof createScene> | null = null;
   let sound: ReturnType<typeof createSpaceSound> | null = null;
@@ -608,6 +767,12 @@ export const createSpaceWorld = (): SceneModule => {
   let grabSwitch: ReturnType<typeof createGrabSwitch> | null = null;
   let presence = 0;
   let cameraSettled = false;
+  let way = 0;
+  let away = 0;
+  let light = 1;
+  let approaching = false;
+  let strain = 0;
+  const push = createPush(PUSH_NEEDED);
 
   return {
     init(context) {
@@ -616,10 +781,20 @@ export const createSpaceWorld = (): SceneModule => {
       ctx.setBloom(spaceBloomProfile);
       scene = createScene(ctx.renderer, ctx.software);
       ctx.scene.add(scene.group);
-      sound = createSpaceSound(scene.places);
+      sound = createSpaceSound(ctx.audio, scene.places);
       grab = createGrab(scene.grabbables);
       grabSwitch = createGrabSwitch();
       return scene.ready;
+    },
+
+    get ready() {
+      return scene !== null && scene.loaded;
+    },
+
+    approach(to, showing) {
+      away = to;
+      light = showing;
+      approaching = true;
     },
 
     update(dt, { trackerStatus, hands, pointer = false, active = false, commands = [] }) {
@@ -627,11 +802,11 @@ export const createSpaceWorld = (): SceneModule => {
       scene?.update(dt);
       if (!cameraSettled && trackerStatus !== "idle" && trackerStatus !== "initializing") {
         cameraSettled = true;
-        sound?.cameraSettled();
+        ctx?.audio.cameraSettled();
       }
 
       // Sound swells when you arrive and falls away when you leave.
-      const here = trackerStatus !== "no-face" || active;
+      const here = (trackerStatus !== "no-face" || active) && way < 0.25 && away < 3000;
       presence = Math.min(1, Math.max(0, presence + (here ? dt : -dt) / SOUND_FADE_SECONDS));
       if (ctx && grab && grabSwitch) {
         const events = grab.update(dt, ctx.camera, hands ?? [], pointer ? "hold" : grabSwitch.mode, pointer);
@@ -640,7 +815,8 @@ export const createSpaceWorld = (): SceneModule => {
           if (!scene || !grab || !ctx) return;
           if (command.type === "visit") {
             const object = grab.at(command.x, command.y, ctx.camera);
-            if (object === scene.blackHole && scene.atHole) {
+            if (object === scene.earth && scene.atEarth) goIn();
+            else if (object === scene.blackHole && scene.atHole) {
               scene.feed();
               sound?.toss(0.7, 0);
               done.push("feed");
@@ -649,16 +825,36 @@ export const createSpaceWorld = (): SceneModule => {
             scene.travel.hop(command.x, command.y);
             done.push("hop");
           } else if (command.type === "zoom") {
-            scene.travel.zoomBy(command.by);
+            const past = scene.travel.zoomBy(command.by);
+            if (command.by > 1) push.nudge(scene.atEarth ? past : 0);
             done.push("zoom");
-          } else scene.travel.home();
+          } else if (command.type === "enter") {
+            if (scene.atEarth) goIn();
+          } else if (command.type === "home") scene.travel.home();
         };
         commands.forEach(run);
         if (thrown) scene?.letGo(thrown.object);
-        const swallowed = scene?.move(dt, ctx.camera, hands ?? [], events) ?? 0;
-        if (swallowed > 0.5) {
-          sound?.toss(1, 0);
-          sound?.grab(12, 0);
+        if (scene && way === 0) {
+          const { past, swallowed } = scene.move(dt, ctx.camera, hands ?? [], events);
+          if (swallowed > 0.5) {
+            sound?.toss(1, 0);
+            sound?.grab(12, 0);
+          }
+          scene.depart(0);
+          if (approaching) {
+            scene.approach(away, light);
+            approaching = away > 0;
+          }
+          if (past > 0 && scene.atEarth) push.hold(past);
+          const pushed = push.update(dt);
+          if (pushed === 1 && goIn()) push.reset();
+          // Eased, so it feels like leaning on something soft.
+          strain += (pushed - strain) * (1 - Math.exp(-dt / 0.09));
+          scene.travel.strain = strain < 0.001 ? 0 : strain;
+          scene.faceLight(dt, events.holding === "thing" || spin.speed > 0.3);
+        } else if (scene) {
+          scene.flow(dt, ctx.camera);
+          scene.depart(way);
         }
         ctx.renderer.domElement.style.cursor = events.holding ? "grabbing" : events.near ? "pointer" : "grab";
         if (events.space && Math.hypot(events.space.x, events.space.y) > 0.004) done.push("travel");
@@ -674,6 +870,21 @@ export const createSpaceWorld = (): SceneModule => {
 
     get offers() {
       return scene?.atHole ? "feed" as const : null;
+    },
+
+    depart(to) {
+      way = to;
+    },
+
+    sleep(asleep) {
+      if (!scene || !ctx) return;
+      scene.group.visible = !asleep;
+      grabSwitch?.hide(asleep);
+      if (!asleep) return;
+      scene.settle();
+      presence = 0;
+      sound?.update(0, ctx.camera, 0);
+      ctx.renderer.domElement.style.cursor = "";
     },
 
     resize(size) {

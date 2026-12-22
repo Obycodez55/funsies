@@ -12,7 +12,7 @@ Tracking runs in the browser and the webcam video is not sent anywhere. The only
 
 ## Try it
 
-Open **https://funsies.obycodez.com** on a computer with a webcam and allow camera access. The first visit downloads the tracking models, so it can take a minute on a slow connection.
+Open **https://funsies.obycodez.com** on a computer with a webcam, press **Look through** and allow camera access. No webcam? Choose "use my mouse instead". The first visit downloads the tracking models, so it can take a minute on a slow connection.
 
 To run it locally you need Node.js 20.19+ or 22.12+, and pnpm.
 
@@ -23,7 +23,7 @@ pnpm install
 pnpm dev
 ```
 
-Open the address Vite prints (http://localhost:5173 by default), allow camera access, and move your head. The space scene loads first. Press `T` for the plain test world and `S` to go back, or open `?world=test-world` directly.
+Open the address Vite prints (http://localhost:5173 by default), press **Look through**, allow camera access, and move your head. `?start=1` skips the first page and goes straight into space. Press `T` for the plain test world and `S` to go back, or open `?world=test-world` directly.
 
 ## Developer notes
 

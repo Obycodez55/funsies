@@ -2,6 +2,7 @@ import { Vector3, type Object3D, type PerspectiveCamera } from "three";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { IS_TOUCH } from "../shared/device";
 import { clamp } from "../shared/math";
+import type { Audio } from "./audio";
 
 /**
  * Sound for the space world, all generated and all driven by where your head
@@ -274,87 +275,22 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
   };
 };
 
-/** How long the invitation to turn sound on stays up. */
-const HINT_MS = 9000;
-
-/** Plays the engine live, from the first key press or tap browsers insist on. */
-export const createSpaceSound = (places: SoundPlaces) => {
-  let context: AudioContext | null = null;
-  let engine: ReturnType<typeof createSoundEngine> | null = null;
+/** Plays the engine live, for as long as somebody is there to listen. */
+export const createSpaceSound = (audio: Audio, places: SoundPlaces) => {
+  const voice = audio.add((context) => createSoundEngine(context, places, IS_TOUCH));
   let since = 0;
-  let resting = false;
-
-  const hint = document.createElement("div");
-  hint.className = "sound-hint visible";
-  hint.textContent = IS_TOUCH ? "Tap for sound" : "Click or press a key for sound";
-  document.body.appendChild(hint);
-  const hideHint = (): void => hint.classList.remove("visible");
-  const hintTimer = window.setTimeout(hideHint, HINT_MS);
-
-  const close = (): void => {
-    engine?.dispose();
-    void context?.close();
-    engine = context = null;
-  };
-  const open = (): void => {
-    // Phones get a bigger buffer: a moment's delay is far less noticeable than crackling.
-    context = new AudioContext({ latencyHint: IS_TOUCH ? "playback" : "interactive" });
-    engine = createSoundEngine(context, places, IS_TOUCH);
-  };
-  const unlock = (): void => {
-    if (!context) open();
-    if (!resting && context!.state !== "running") void context!.resume();
-    hideHint();
-  };
-  const onVisibility = (): void => {
-    if (document.hidden) void context?.suspend();
-    else if (!resting) void context?.resume();
-  };
-  // Phones only accept the end of a touch, not the start.
-  const gestures = ["keydown", "pointerdown", "pointerup"] as const;
-  for (const type of gestures) window.addEventListener(type, unlock);
-  document.addEventListener("visibilitychange", onVisibility);
-
-  const playing = (): boolean => context?.state === "running";
-
   return {
-    /**
-     * Turning the camera on can change how a phone plays sound, which garbles
-     * anything already running. Start again on the new settings.
-     */
-    cameraSettled(): void {
-      if (!IS_TOUCH || !context) return;
-      close();
-      open();
-      void context!.resume();
-    },
     update(dt: number, camera: PerspectiveCamera, presence: number): void {
-      if (!context) return;
       // Nobody listening: stop working altogether, not just quietly.
-      if (resting !== (presence === 0)) {
-        resting = presence === 0;
-        void (resting ? context.suspend() : context.resume());
-      }
+      voice.rest(presence === 0);
       since += dt;
-      if (since < UPDATE_SECONDS || !playing()) return;
-      engine!.update(since, camera, presence);
+      if (since < UPDATE_SECONDS || !voice.playing) return;
+      voice.playing.update(since, camera, presence);
       since = 0;
     },
-    grab(sizeCm: number, pan: number): void {
-      if (playing()) engine!.grab(sizeCm, pan);
-    },
-    toss(force: number, pan: number): void {
-      if (playing()) engine!.toss(force, pan);
-    },
-    spin(speed: number, pan: number, dt: number): void {
-      if (playing()) engine!.spin(speed, pan, dt);
-    },
-    dispose(): void {
-      window.clearTimeout(hintTimer);
-      for (const type of gestures) window.removeEventListener(type, unlock);
-      document.removeEventListener("visibilitychange", onVisibility);
-      hint.remove();
-      close();
-    },
+    grab: (sizeCm: number, pan: number): void => voice.playing?.grab(sizeCm, pan),
+    toss: (force: number, pan: number): void => voice.playing?.toss(force, pan),
+    spin: (speed: number, pan: number, dt: number): void => voice.playing?.spin(speed, pan, dt),
+    dispose: (): void => voice.dispose(),
   };
 };

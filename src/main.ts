@@ -11,12 +11,14 @@ import { clamp } from "./shared/math";
 import { createRendererRuntime } from "./core/renderer";
 import { HandTracker } from "./core/hand-tracker";
 import { HeadTracker } from "./core/tracker";
+import { createAudio } from "./core/audio";
 import { createWindowCamera } from "./core/camera";
 import { createPointerControl } from "./core/pointer";
 import { createTestWorld } from "./worlds/test-world";
-import { createSpaceWorld } from "./worlds/space";
+import { createJourney } from "./worlds/journey";
 import { createControls } from "./ui/controls";
 import { createHints } from "./ui/hints";
+import { createEntrance } from "./ui/entrance";
 import { createOverlay } from "./ui/overlay";
 import type { FrameState, HandPose, HeadPose, SceneModule, Skill } from "./shared/types";
 
@@ -40,6 +42,8 @@ const runtime = startRenderer();
 const tracker = new HeadTracker();
 const handTracker = new HandTracker();
 const placeCamera = createWindowCamera();
+const audio = createAudio();
+const ctx = { ...runtime.ctx, audio };
 
 if (import.meta.env.DEV) {
   (window as unknown as Record<string, unknown>).__funsies = { runtime, tracker, handTracker };
@@ -116,7 +120,7 @@ const mouseSim = urlParams.get("sim") === "mouse" ? createMouseSim() : null;
 
 const worldFactory: Record<AppMode, () => SceneModule> = {
   [APP_MODE.TEST_WORLD]: createTestWorld,
-  [APP_MODE.SPACE]: createSpaceWorld,
+  [APP_MODE.SPACE]: () => createJourney(),
 };
 
 const parseModeFromUrl = (): AppMode => {
@@ -127,9 +131,11 @@ const parseModeFromUrl = (): AppMode => {
 };
 
 let activeMode: AppMode = parseModeFromUrl();
-let world = worldFactory[activeMode]();
+/** ?start=1 skips the first page. */
+const withEntrance = activeMode === APP_MODE.SPACE && !mouseSim && urlParams.get("start") !== "1";
+let world = withEntrance ? createJourney(true) : worldFactory[activeMode]();
 const openWorld = (): Promise<void> => {
-  const ready = world.init(runtime.ctx);
+  const ready = world.init(ctx);
   world.resize(runtime.size);
   return runtime.prepare(ready);
 };
@@ -154,14 +160,19 @@ const changeStrength = (by: number): void => {
 const overlay = createOverlay(appRoot, urlParams.get("debug") === "1");
 
 const SOFTWARE_NOTICE_MS = 12_000;
-const slowStart = window.setTimeout(() => overlay.setNotice("Getting space ready…"), 1000);
-void firstWorldReady.then(() => {
-  window.clearTimeout(slowStart);
+const noticeSoftware = (): void => {
   overlay.setNotice(runtime.software
     ? "Your browser isn't using your graphics card, so this will be slow. Turn on graphics acceleration in its settings."
     : null);
   if (runtime.software) window.setTimeout(() => overlay.setNotice(null), SOFTWARE_NOTICE_MS);
-});
+};
+if (!withEntrance) {
+  const slowStart = window.setTimeout(() => overlay.setNotice("Getting space ready…"), 1000);
+  void firstWorldReady.then(() => {
+    window.clearTimeout(slowStart);
+    noticeSoftware();
+  });
+}
 
 let measurement: { update(dt: number, state: FrameState): void } | null = null;
 if (import.meta.env.DEV && urlParams.get("measure") === "1") {
@@ -182,7 +193,7 @@ const startHands = async (): Promise<void> => {
 };
 const controls = mouseSim ? null : createControls(appRoot, (on) => {
   if (on) void startHands();
-});
+}, () => void startCamera());
 const hints = mouseSim ? null : createHints(appRoot);
 
 /** Your hands get the controls back this long after you last moved the mouse. */
@@ -195,7 +206,7 @@ let handsSeenAt = -Infinity;
 const readInput = (): FrameState => {
   if (!pointer) return mouseSim!.getFrameState();
   const state = tracker.getFrameState();
-  controls?.setCamera(state.trackerStatus !== "permission-denied" && state.trackerStatus !== "error");
+  controls?.setCamera(overlay.cameraWanted && state.trackerStatus !== "permission-denied" && state.trackerStatus !== "error");
   const hands = handTracker.getHands();
   if (hands.some(Boolean)) handsSeenAt = performance.now();
   // A hand mid-pinch isn't interrupted by a nudged mouse, but a click always wins.
@@ -233,7 +244,7 @@ const setPace = (dt: number, state: FrameState): void => {
   if (state.trackerStatus === "tracking" && speed > 8) lookedFor += dt;
   const inputIdle = pointer?.idleFor() ?? 0;
   const handsIdle = (performance.now() - handsSeenAt) / 1000;
-  const lively = speed > MOVING_CM_PER_SECOND || inputIdle < 2 || handsIdle < 2;
+  const lively = world.moving || speed > MOVING_CM_PER_SECOND || inputIdle < 2 || handsIdle < 2;
   livelyFor = lively ? STAY_LIVELY_SECONDS : livelyFor - dt;
   absentFor = state.trackerStatus === "no-face" ? absentFor + dt : 0;
   const away = absentFor > AWAY_SECONDS && inputIdle > AWAY_SECONDS;
@@ -244,6 +255,7 @@ const setPace = (dt: number, state: FrameState): void => {
 };
 
 let fps = 0;
+let arriving = withEntrance;
 runtime.setFrameHandler((dt) => {
   const frameState = readInput();
 
@@ -251,11 +263,13 @@ runtime.setFrameHandler((dt) => {
   setPace(dt, frameState);
   const done: Skill[] = world.update(dt, frameState) ?? [];
   if (lookedFor > 0.6) done.push("look");
-  if (activeMode === APP_MODE.SPACE) {
-    hints?.update(dt, done, pointer!.idleFor(), frameState.trackerStatus === "tracking", overlay.busy || frameState.trackerStatus === "no-face", world.offers ?? null);
+  const { guide } = world;
+  if (guide) {
+    controls?.setGuide(guide);
+    hints?.update(dt, guide, done, pointer!.idleFor(), frameState.trackerStatus === "tracking", overlay.busy || !!world.quiet || frameState.trackerStatus === "no-face", world.offers ?? null);
   }
   fps = dt > 0 ? 1 / dt : fps;
-  overlay.update(frameState, fps);
+  if (!arriving) overlay.update(frameState, fps);
   measurement?.update(dt, frameState);
 });
 
@@ -268,7 +282,7 @@ const switchWorld = (nextMode: AppMode): void => {
 };
 
 const handleKeySwitch = (event: KeyboardEvent): void => {
-  if (event.metaKey || event.ctrlKey) return;
+  if (event.metaKey || event.ctrlKey || arriving) return;
   const key = event.key.toLowerCase();
   if (key === "s") switchWorld(APP_MODE.SPACE);
   else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
@@ -284,25 +298,49 @@ const handleResize = (): void => {
 window.addEventListener("keydown", handleKeySwitch);
 window.addEventListener("resize", handleResize);
 
-const boot = async (): Promise<void> => {
-  // Draw first: the scene shouldn't wait for the camera prompt or the face model.
-  runtime.start();
-  if (!mouseSim) {
-    try {
-      await tracker.start();
-    } catch (error) {
-      console.error(error);
-      return;
-    }
-    if (controls?.hands) await startHands();
+/** The only thing that asks for the camera, and only ever because you pressed something. */
+const startCamera = async (): Promise<void> => {
+  overlay.cameraWanted = true;
+  try {
+    await tracker.start();
+  } catch (error) {
+    console.error(error);
+    return;
   }
+  if (controls?.hands) await startHands();
 };
 
-void boot();
+const cameraAnswered = (): boolean => {
+  const { trackerStatus } = tracker.getFrameState();
+  return !overlay.cameraWanted || tracker.video?.srcObject != null || (trackerStatus !== "idle" && trackerStatus !== "initializing");
+};
+
+runtime.start();
+if (withEntrance) {
+  audio.wait();
+  document.body.classList.add("unready");
+  void firstWorldReady.then(() => document.body.classList.remove("unready"));
+  const entrance = createEntrance(appRoot, (choice) => {
+    audio.begin();
+    if (choice === "camera") void startCamera();
+    // On a slow computer space may still be getting ready, and the page says so.
+    void firstWorldReady.then(() => {
+      entrance.leave();
+      world.enter?.(cameraAnswered, () => {
+        arriving = false;
+        entrance.done();
+        noticeSoftware();
+      });
+    });
+  });
+} else if (!mouseSim) {
+  void startCamera();
+}
 
 window.addEventListener("beforeunload", () => {
   runtime.stop();
   world.dispose();
+  audio.dispose();
   overlay.destroy();
   pointer?.dispose();
   controls?.destroy();

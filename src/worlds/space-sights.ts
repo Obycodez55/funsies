@@ -46,7 +46,7 @@ export interface StarPlace {
  * Pin-sharp stars, sized in pixels. Most are barely there and a few are bright,
  * as in a real sky. With `wrap`, they slide with `shift` and come round again.
  */
-export const createStars = (count: number, random: Random, place: () => StarPlace, wrap: { shift: Vector2; width: number; height: number; eyeZ: number } | null) => {
+export const createStars = (count: number, random: Random, place: () => StarPlace, wrap: { shift: Vector2; width: number; height: number; eyeZ: number } | null, light = { value: 1 }) => {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -68,6 +68,7 @@ export const createStars = (count: number, random: Random, place: () => StarPlac
     depthWrite: false,
     blending: AdditiveBlending,
     uniforms: {
+      uLight: light,
       uRatio: { value: 1 },
       uShift: { value: wrap?.shift ?? new Vector2() },
       uHalf: { value: new Vector2(wrap?.width ?? 1, wrap?.height ?? 1) },
@@ -89,10 +90,11 @@ export const createStars = (count: number, random: Random, place: () => StarPlac
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
       }`,
     fragmentShader: /* glsl */ `
+      uniform float uLight;
       varying vec3 vColor;
       void main() {
         float r = length(gl_PointCoord - 0.5) * 2.0;
-        gl_FragColor = vec4(vColor * exp(-r * r * 4.5) * (1.0 - smoothstep(0.8, 1.0, r)), 1.0);
+        gl_FragColor = vec4(vColor * uLight * exp(-r * r * 4.5) * (1.0 - smoothstep(0.8, 1.0, r)), 1.0);
       }`,
   });
   const points = new Points(geometry, material);
@@ -288,7 +290,7 @@ export const createBlackHole = (sphere: SphereGeometry, clock: Clock): Sight & {
 
 // ─── Galaxy ───────────────────────────────────────────────────────────────────
 
-export const createGalaxy = (random: Random, clock: Clock): Sight => {
+export const createGalaxy = (random: Random, clock: Clock, light = { value: 1 }): Sight => {
   const object = new Group();
   const discGeometry = new CircleGeometry(1, 96);
   const disc = new ShaderMaterial({
@@ -331,7 +333,7 @@ export const createGalaxy = (random: Random, clock: Clock): Sight => {
     const thick = (random() + random() - 1) * (0.012 + 0.07 * Math.exp(-r * 9));
     return { position: new Vector3(Math.cos(angle) * r, Math.sin(angle) * r, thick), strength: 0.5 * (1 - r * 0.6) };
   };
-  const stars = createStars(5000, random, place, null);
+  const stars = createStars(5000, random, place, null, light);
   const turn = stars.points;
   const align = turn.onBeforeRender;
   turn.onBeforeRender = (...args) => {

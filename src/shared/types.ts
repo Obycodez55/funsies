@@ -1,4 +1,5 @@
-import type { PerspectiveCamera, Scene, WebGLRenderer } from "three";
+import type { Object3D, PerspectiveCamera, Scene, WebGLRenderer } from "three";
+import type { Audio } from "../core/audio";
 
 export type TrackerStatus =
   | "idle"
@@ -30,7 +31,10 @@ export type Command =
   | { type: "visit"; x: number; y: number }
   | { type: "hop"; x: number; y: number }
   | { type: "zoom"; by: number }
-  | { type: "home" };
+  | { type: "home" }
+  /** Go into whatever is in the middle, or back out. */
+  | { type: "enter" }
+  | { type: "back" };
 
 export interface FrameState {
   rawHeadPose: HeadPose | null;
@@ -45,7 +49,16 @@ export interface FrameState {
   commands?: Command[];
 }
 
-export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed";
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave";
+
+/** A place's own tips and list of controls. */
+export interface Guide {
+  /** Goes before each tip it remembers you have learned, so places don't share them. */
+  name: string;
+  /** In the order you'd want them. "look" waits for the camera, "feed" for the black hole. */
+  hints: Array<{ skill: Skill; text: string }>;
+  keys: Array<[string, string]>;
+}
 
 export interface ViewportSize {
   width: number;
@@ -81,6 +94,9 @@ export interface AppContext {
   setBloom(profile: BloomProfile | null): void;
   /** null restores the default (space) grade. */
   setGrade(profile: GradeProfile | null): void;
+  /** Get something ready to draw ahead of time, so it doesn't hold up the frame it first shows in. */
+  warm(object: Object3D): Promise<void>;
+  audio: Audio;
 }
 
 export interface SceneModule {
@@ -91,5 +107,14 @@ export interface SceneModule {
   resize(size: ViewportSize): void;
   /** Something you can do right here that is worth a tip now. */
   readonly offers?: Skill | null;
+  /** Draw nothing and keep quiet, but stay ready to come back. */
+  sleep?(asleep: boolean): void;
+  /** Something is moving by itself, so draw every frame. */
+  readonly moving?: boolean;
+  /** Not the moment for a tip about getting around. */
+  readonly quiet?: boolean;
+  readonly guide?: Guide;
+  /** Come in from the first page. `answered` says whether the camera question has been dealt with. */
+  enter?(answered: () => boolean, arrived: () => void): void;
   dispose(): void;
 }

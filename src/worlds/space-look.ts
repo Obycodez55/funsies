@@ -72,8 +72,6 @@ const NOISE = /* glsl */ `
 `;
 export const noise = (octaves: number): string => NOISE.replace("OCTAVES", String(octaves)).replace("NOISE_SIZE", String(NOISE_SIZE));
 
-const sunGlsl = `vec3(${SUN_DIRECTION.toArray().map((v) => v.toFixed(5)).join(", ")})`;
-
 const SHELL_VERTEX = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vCentre;
@@ -98,6 +96,12 @@ export interface PlanetLook {
   /** Earth only. */
   clouds?: Texture;
   lights?: Texture;
+  /** Towards the sun, if it can change. */
+  sun?: { value: Vector3 };
+  /** 0 from space, up to 1 as the ground nears: brings in detail the pictures are too small for. */
+  close?: { value: number };
+  /** Brightens or fades the air around it. */
+  air?: { value: number };
 }
 
 /** Adds air, fine detail, moving clouds and city lights to a planet's own material. */
@@ -114,6 +118,8 @@ export const dressPlanet = (material: MeshStandardMaterial, look: PlanetLook, cl
       uFlow: { value: look.flow ?? 0 },
       uClouds: { value: look.clouds ?? null },
       uLights: { value: look.lights ?? null },
+      uSun: look.sun ?? { value: SUN_DIRECTION },
+      uClose: look.close ?? { value: 0 },
     });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vUnit;\nvarying vec3 vSmooth;")
@@ -124,8 +130,8 @@ export const dressPlanet = (material: MeshStandardMaterial, look: PlanetLook, cl
         `#include <common>
         varying vec3 vUnit;
         varying vec3 vSmooth;
-        uniform float uTime, uGrain, uFlow;
-        uniform vec3 uHaze;
+        uniform float uTime, uGrain, uFlow, uClose;
+        uniform vec3 uHaze, uSun;
         uniform sampler2D uClouds, uLights;
         ${noise(3)}`,
       )
@@ -165,13 +171,21 @@ export const dressPlanet = (material: MeshStandardMaterial, look: PlanetLook, cl
         "#include <opaque_fragment>",
         `
         vec3 smoothNormal = normalize(vSmooth);
-        float height = dot(smoothNormal, ${sunGlsl});
+        float height = dot(smoothNormal, uSun);
         float edge = 1.0 - max(dot(smoothNormal, normalize(vViewPosition)), 0.0);
         float day = smoothstep(-0.18, 0.4, height);
         // Low sun shines through more air, so it reddens before it goes.
         outgoingLight *= mix(vec3(1.0), vec3(1.3, 0.86, 0.62), exp(-height * height * 26.0) * min(uHaze.r + uHaze.b, 1.0));
         ${earth ? `
         vec3 city = texture2D(uLights, vMapUv).rgb;
+        if (uClose > 0.0) {
+          // Up close, each blur of light breaks into streets, and cloud shows by starlight.
+          float streets = pow(noise3(vUnit * 900.0), 3.0) * 5.0 + pow(noise3(vUnit * 2300.0), 4.0) * 7.0;
+          city *= mix(1.0, sqrt(streets), uClose * 0.85);
+          float billow = fbm(vUnit * 130.0) + 0.5 * fbm(vUnit * 420.0);
+          float veil = smoothstep(0.35, 0.95, cloud * 0.9 + billow - 0.30);
+          outgoingLight += vec3(0.030, 0.038, 0.075) * veil * uClose * (0.4 + billow);
+        }
         outgoingLight += city * city * vec3(3.4, 2.3, 1.1) * (1.0 - smoothstep(-0.16, 0.1, height)) * (1.0 - cloud * 0.85);
         ` : ""}
         outgoingLight += uHaze * (0.05 + pow(edge, 3.2)) * day;
@@ -184,7 +198,7 @@ export const dressPlanet = (material: MeshStandardMaterial, look: PlanetLook, cl
  * The glow of air past a planet's edge. A slightly larger ball drawn inside out:
  * the planet covers its middle, leaving a thin ring that fades into space.
  */
-export const createAtmosphere = (geometry: SphereGeometry, color: number, amount: number, thickness: number): Mesh => {
+export const createAtmosphere = (geometry: SphereGeometry, color: number, amount: number, thickness: number, sun = { value: SUN_DIRECTION }, glow = { value: 1 }): Mesh => {
   const material = new ShaderMaterial({
     side: BackSide,
     blending: AdditiveBlending,
@@ -193,11 +207,13 @@ export const createAtmosphere = (geometry: SphereGeometry, color: number, amount
     uniforms: {
       uColor: { value: new Color(color).multiplyScalar(amount) },
       uThickness: { value: thickness },
+      uSun: sun,
+      uGlow: glow,
     },
     vertexShader: SHELL_VERTEX,
     fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uThickness;
+      uniform vec3 uColor, uSun;
+      uniform float uThickness, uGlow;
       varying vec3 vWorld;
       varying vec3 vCentre;
       varying float vRadius;
@@ -206,8 +222,8 @@ export const createAtmosphere = (geometry: SphereGeometry, color: number, amount
         vec3 nearest = cameraPosition + ray * dot(vCentre - cameraPosition, ray) - vCentre;
         float ground = vRadius / (1.0 + uThickness);
         float up = clamp((length(nearest) - ground) / (vRadius - ground), 0.0, 1.0);
-        float lit = smoothstep(-0.3, 0.65, dot(normalize(nearest), ${sunGlsl}));
-        gl_FragColor = vec4(uColor * exp(-up * 4.5) * (1.0 - up) * lit, 1.0);
+        float lit = smoothstep(-0.3, 0.65, dot(normalize(nearest), uSun));
+        gl_FragColor = vec4(uColor * uGlow * exp(-up * 4.5) * (1.0 - up) * lit, 1.0);
       }`,
   });
   const shell = new Mesh(geometry, material);
@@ -308,7 +324,7 @@ export const GALAXY_POLE = new Vector3(-0.42, 0.88, 0.2).normalize();
 const SKY_STRIPS = 16;
 
 /** The Milky Way: starlight too faint to tell apart, and the dust in front of it. Painted once at the start, so it costs nothing after. */
-export const createNebula = (renderer: WebGLRenderer, width: number): { material: ShaderMaterial; painted: Promise<void>; dispose(): void } => {
+export const createNebula = (renderer: WebGLRenderer, width: number, light = { value: 1 }): { material: ShaderMaterial; painted: Promise<void>; dispose(): void } => {
   const height = width / 2;
   const target = new WebGLRenderTarget(width, height, {
     depthBuffer: false,
@@ -373,16 +389,17 @@ export const createNebula = (renderer: WebGLRenderer, width: number): { material
     material: new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
-      uniforms: { uSky: { value: target.texture } },
+      uniforms: { uSky: { value: target.texture }, uLight: light },
       vertexShader:
         "varying vec3 vDirection; void main() { vDirection = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
       fragmentShader: /* glsl */ `
         uniform sampler2D uSky;
+        uniform float uLight;
         varying vec3 vDirection;
         ${SKY_MAPPING}
         void main() {
           vec3 root = texture2D(uSky, toUv(normalize(vDirection))).rgb;
-          gl_FragColor = vec4(root * root, 1.0);
+          gl_FragColor = vec4(root * root * uLight, 1.0);
         }`,
     }),
     painted: paintSky(),

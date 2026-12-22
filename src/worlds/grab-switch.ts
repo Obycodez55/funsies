@@ -46,6 +46,9 @@ export const createGrabSwitch = () => {
     get mode(): GrabMode {
       return mode;
     },
+    hide(on: boolean): void {
+      button.hidden = on;
+    },
     dispose(): void {
       window.removeEventListener("keydown", onKey);
       button.remove();

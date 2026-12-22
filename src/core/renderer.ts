@@ -99,7 +99,7 @@ const CRAWLING_SECONDS = 0.1;
 const PREPARE_LIMIT_MS = 30_000;
 
 export interface RendererRuntime {
-  ctx: AppContext;
+  ctx: Omit<AppContext, "audio">;
   /** The browser is drawing with the processor, because it can't use a graphics card. */
   software: boolean;
   /** Nothing is drawn until this has everything in the scene ready, without holding up the page. */
@@ -175,11 +175,11 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     gl.deleteSync(fence);
   };
 
-  /** One object for each material in the scene. */
-  const oneOfEach = (): Object3D[] => {
+  /** One object for each material in there. */
+  const oneOfEach = (root: Object3D): Object3D[] => {
     const seen = new Set<unknown>();
     const objects: Object3D[] = [];
-    scene.traverse((object) => {
+    root.traverse((object) => {
       const { material } = object as Partial<Mesh>;
       if (!material || seen.has(material)) return;
       seen.add(material);
@@ -193,30 +193,46 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
    * that for the whole scene at once can stop a weak one for seconds, so draw each
    * kind of thing by itself first, where nobody sees it.
    */
-  const rehearse = async (current: () => boolean): Promise<void> => {
+  const rehearse = async (root: Object3D, current: () => boolean): Promise<void> => {
     const HIDDEN_LAYER = 31;
-    const drawn: Object3D[] = [];
-    scene.traverse((object) => {
-      if ((object as Partial<Mesh>).material) drawn.push(object);
-    });
-    for (const object of oneOfEach()) {
-      if (!current()) return;
-      // Nothing is hidden while the page gets its turn, in case the scene changes.
-      const layers = drawn.map((other) => other.layers.mask);
+    // Anything not in the scene yet gets a stage of its own.
+    const elsewhere = root === scene ? null : new Scene();
+    const small = elsewhere && new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: sceneTarget.samples });
+    for (const object of oneOfEach(root)) {
+      if (!current()) break;
+      // Everything is put back before the page gets its turn, in case the scene changes.
+      const drawn: Array<{ other: Object3D; mask: number }> = [];
+      const unseen: Object3D[] = [];
+      root.traverse((other) => {
+        if ((other as Partial<Mesh>).material) drawn.push({ other, mask: other.layers.mask });
+        if (!other.visible) unseen.push(other);
+      });
       const culled = object.frustumCulled;
-      for (const other of drawn) if (other !== object) other.layers.set(HIDDEN_LAYER);
+      const { parent } = root;
+      for (const { other } of drawn) if (other !== object) other.layers.set(HIDDEN_LAYER);
+      for (const other of unseen) other.visible = true;
       object.frustumCulled = false;
-      forScene(() => renderer.render(scene, camera));
+      elsewhere?.add(root);
+      const before = renderer.getRenderTarget();
+      renderer.setRenderTarget(small ?? sceneTarget);
+      renderer.render(elsewhere ?? scene, camera);
+      renderer.setRenderTarget(before);
+      if (elsewhere) {
+        root.removeFromParent();
+        parent?.add(root);
+      }
       object.frustumCulled = culled;
-      drawn.forEach((other, i) => (other.layers.mask = layers[i]!));
+      for (const other of unseen) other.visible = false;
+      for (const { other, mask } of drawn) other.layers.mask = mask;
       await caughtUp();
     }
+    small?.dispose();
   };
 
-  const prepareMaterials = async (current: () => boolean): Promise<void> => {
+  const prepareMaterials = async (root: Object3D, current: () => boolean): Promise<void> => {
     if (gl.getExtension("KHR_parallel_shader_compile")) {
       // Not compileAsync: it breaks if the scene is thrown away while it waits.
-      forScene(() => renderer.compile(scene, camera));
+      forScene(() => renderer.compile(root, camera, scene));
       type Program = { isReady(): boolean };
       const waiting = (): boolean =>
         ((renderer.info.programs ?? []) as unknown as Program[]).some((program) => !program.isReady());
@@ -225,8 +241,8 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     }
     // Without that, the browser stops the page until everything asked for so far
     // is ready. Ask for one at a time, so the page can answer in between.
-    let known = 0;
-    for (const object of oneOfEach()) {
+    let known = root === scene ? 0 : renderer.info.programs?.length ?? 0;
+    for (const object of oneOfEach(root)) {
       if (!current()) return;
       forScene(() => renderer.compile(object, camera, scene));
       const programs = renderer.info.programs ?? [];
@@ -355,14 +371,20 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     renderer.toneMappingExposure = p.exposure;
   };
 
+  /** Gets something ready that isn't in the scene yet, without holding up what is. */
+  const warm: AppContext["warm"] = async (object) => {
+    await prepareMaterials(object, () => true);
+    await rehearse(object, () => true);
+  };
+
   return {
-    ctx: { scene, camera, renderer, software, setBloom, setGrade },
+    ctx: { scene, camera, renderer, software, setBloom, setGrade, warm },
     software,
     async prepare(world) {
       prepared = false;
       const mine = ++preparation;
       const current = (): boolean => mine === preparation;
-      const materials = prepareMaterials(current).then(() => rehearse(current));
+      const materials = prepareMaterials(scene, current).then(() => rehearse(scene, current));
       const limit = new Promise((resolve) => window.setTimeout(resolve, PREPARE_LIMIT_MS));
       try {
         await Promise.race([Promise.all([materials, world]), limit]);

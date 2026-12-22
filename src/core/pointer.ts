@@ -95,6 +95,9 @@ export const createPointerControl = (surface: HTMLElement) => {
       "-": { type: "zoom", by: 1 / KEY_ZOOM },
       "0": { type: "home" },
       Home: { type: "home" },
+      Enter: { type: "enter" },
+      Escape: { type: "back" },
+      Backspace: { type: "back" },
     } as Record<string, Command>)[event.key];
     if (!command) return;
     event.preventDefault();

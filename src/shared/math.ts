@@ -48,3 +48,31 @@ export class OneEuroFilter {
     this.dxPrev = 0;
   }
 }
+
+export const smooth = (from: number, to: number, value: number): number => {
+  const k = clamp((value - from) / (to - from), 0, 1);
+  return k * k * (3 - 2 * k);
+};
+
+/** A smooth curve through [time, value] points, flat beyond the ends. */
+export const track = (points: Array<[number, number]>) => {
+  const slope = points.map((_, i) => {
+    const a = points[i - 1];
+    const b = points[i + 1];
+    return a && b ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+  });
+  return (t: number): number => {
+    const last = points.length - 1;
+    if (t <= points[0]![0]) return points[0]![1];
+    if (t >= points[last]![0]) return points[last]![1];
+    let i = 0;
+    while (t > points[i + 1]![0]) i++;
+    const [t0, v0] = points[i]!;
+    const [t1, v1] = points[i + 1]!;
+    const span = t1 - t0;
+    const k = (t - t0) / span;
+    const k2 = k * k;
+    const k3 = k2 * k;
+    return (2 * k3 - 3 * k2 + 1) * v0 + (k3 - 2 * k2 + k) * span * slope[i]! + (3 * k2 - 2 * k3) * v1 + (k3 - k2) * span * slope[i + 1]!;
+  };
+};

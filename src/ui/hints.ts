@@ -1,26 +1,5 @@
-import { IS_TOUCH } from "../shared/device";
 import { recall, remember } from "../shared/memory";
-import type { Skill } from "../shared/types";
-
-/** In the order you'd want them. "look" waits for the camera, "feed" for the black hole. */
-const HINTS: Array<{ skill: Skill; text: string }> = IS_TOUCH
-  ? [
-      { skill: "travel", text: "Drag to move through space" },
-      { skill: "visit", text: "Tap a planet to fly to it" },
-      { skill: "look", text: "Tilt your head to look around" },
-      { skill: "zoom", text: "Pinch the screen to zoom" },
-      { skill: "spin", text: "Drag a planet to spin it" },
-      { skill: "feed", text: "A black hole. Tap it to feed it rocks" },
-    ]
-  : [
-      { skill: "look", text: "Move your head to look around" },
-      { skill: "travel", text: "Drag to move through space" },
-      { skill: "visit", text: "Click a planet to fly to it" },
-      { skill: "zoom", text: "Scroll to zoom" },
-      { skill: "hop", text: "Arrow keys jump between planets" },
-      { skill: "spin", text: "Drag a planet to spin it" },
-      { skill: "feed", text: "A black hole. Click it to feed it rocks" },
-    ];
+import type { Guide, Skill } from "../shared/types";
 
 const SHOW_SECONDS = 5;
 /** A pause between hints, so it never feels like a tutorial. */
@@ -38,10 +17,11 @@ export const createHints = (parent: HTMLElement) => {
   parent.appendChild(pill);
 
   // Remembered as a count: how often it was shown, or MAX_SHOWINGS once learned.
-  const shown = new Map(HINTS.map(({ skill }) => [skill, Number(recall(`hint-${skill}`)) || 0]));
+  let guide: Guide | null = null;
+  let shown = new Map<Skill, number>();
   const set = (skill: Skill, count: number): void => {
     shown.set(skill, count);
-    remember(`hint-${skill}`, String(count));
+    remember(`hint-${guide!.name}${skill}`, String(count));
   };
   let current: Skill | null = null;
   let left = 0;
@@ -55,7 +35,12 @@ export const createHints = (parent: HTMLElement) => {
 
   return {
     /** `quietFor` is seconds since you last did anything; `blocked` while something else needs saying. */
-    update(dt: number, done: Skill[], quietFor: number, canLook: boolean, blocked: boolean, offers: Skill | null): void {
+    update(dt: number, here: Guide, done: Skill[], quietFor: number, canLook: boolean, blocked: boolean, offers: Skill | null): void {
+      if (here !== guide) {
+        if (current) hide();
+        guide = here;
+        shown = new Map(here.hints.map(({ skill }) => [skill, Number(recall(`hint-${here.name}${skill}`)) || 0]));
+      }
       for (const skill of done) {
         if ((shown.get(skill) ?? MAX_SHOWINGS) < MAX_SHOWINGS) set(skill, MAX_SHOWINGS);
         if (skill === current) hide();
@@ -68,7 +53,7 @@ export const createHints = (parent: HTMLElement) => {
       if (blocked) return;
       rest -= dt;
       if (rest > 0 || quietFor < QUIET_SECONDS) return;
-      const next = HINTS.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook) && (h.skill !== "feed" || offers === "feed"))
+      const next = here.hints.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook) && (h.skill !== "feed" || offers === "feed"))
         // Anything not yet mentioned comes before repeating one.
         .sort((a, b) => Number(b.skill === offers) - Number(a.skill === offers) || shown.get(a.skill)! - shown.get(b.skill)!)[0];
       if (!next) return;

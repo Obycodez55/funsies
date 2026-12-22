@@ -1,4 +1,3 @@
-import { IS_TOUCH } from "../shared/device";
 import type { FrameState } from "../shared/types";
 
 interface OverlayApi {
@@ -7,6 +6,8 @@ interface OverlayApi {
   readonly busy: boolean;
   /** Something more pressing than the camera to say; null goes back to normal. */
   setNotice(message: string | null): void;
+  /** Off when you chose to go without, so there is nothing to say about it. */
+  cameraWanted: boolean;
   toggleDebug(): void;
   destroy(): void;
 }
@@ -57,7 +58,7 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
     if (frameState.trackerStatus !== "no-face") noFaceSince = 0;
     switch (frameState.trackerStatus) {
       case "permission-denied":
-        return "No camera, so drag to explore. Allow it and reload to look around with your head.";
+        return "No camera, so drag to explore. To use your head, allow it and reload.";
       case "error":
         return "Head tracking didn't start. Drag to explore.";
       case "idle":
@@ -74,8 +75,9 @@ export const createOverlay = (parent: HTMLElement, debugVisible: boolean): Overl
   };
 
   return {
+    cameraWanted: false,
     update(frameState, fps) {
-      setMessage(notice ?? messageFor(frameState));
+      setMessage(notice ?? (this.cameraWanted ? messageFor(frameState) : ""));
 
       if (!showDebug) return;
       const raw = frameState.rawHeadPose;

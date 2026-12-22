@@ -43,31 +43,7 @@ canvas {
 }
 
 .strength-label,
-.sound-hint {
-  position: fixed;
-  right: 16px;
-  bottom: 14px;
-  z-index: 20;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(6, 11, 22, 0.72);
-  font-size: 12px;
-  color: #dce8ff;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s ease-out;
-}
-
-.sound-hint {
-  top: calc(16px + env(safe-area-inset-top));
-  right: auto;
-  bottom: auto;
-  left: 50%;
-  translate: -50% 0;
-}
-
-.strength-label.visible,
-.sound-hint.visible {
+.strength-label.visible {
   opacity: 1;
 }
 
@@ -178,6 +154,10 @@ canvas {
   cursor: pointer;
   opacity: 0.7;
   transition: opacity 160ms ease-out;
+}
+
+.grab-switch[hidden] {
+  display: none;
 }
 
 .grab-switch:hover,
@@ -315,5 +295,164 @@ canvas {
 
   .help-panel {
     translate: 0 0;
+  }
+}
+
+.passage-dark {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  background: #020308;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The first page */
+.entrance {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(28px, 5vh, 52px);
+  padding: 24px;
+  color: #f4efe6;
+}
+
+.entrance h1 {
+  margin: 0;
+  font-size: clamp(64px, 14vw, 208px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  animation: entrance-in 1400ms 150ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.entrance-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  justify-content: center;
+  animation: entrance-in 1200ms 500ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.entrance button {
+  min-height: 52px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.entrance-look {
+  padding: 0 30px;
+  background: #ffe3b3;
+  color: #17110a;
+  font-size: 18px;
+  font-weight: 600;
+  transition:
+    background-color 160ms ease-out,
+    scale 160ms ease-out;
+}
+
+.entrance-look:active {
+  scale: 0.97;
+}
+
+.entrance-other {
+  padding: 0 16px;
+  background: none;
+  color: #a9b5cc;
+  font-size: 15px;
+}
+
+@media (hover: hover) {
+  .entrance-look:hover {
+    background: #fff0d2;
+  }
+
+  .entrance-other:hover {
+    color: #fff;
+  }
+}
+
+.entrance button:focus-visible {
+  outline: 2px solid #ffe3b3;
+  outline-offset: 3px;
+}
+
+.entrance.waiting .entrance-look {
+  background: none;
+  color: #ffe3b3;
+}
+
+.entrance.waiting .entrance-other {
+  display: none;
+}
+
+/* The stars fade in once they can be drawn. */
+#app canvas {
+  transition: opacity 900ms ease-out;
+}
+
+.unready #app canvas {
+  opacity: 0;
+}
+
+/* You fly through the name on the way in. */
+.entrance.leaving {
+  pointer-events: none;
+}
+
+.entrance.leaving h1 {
+  animation: entrance-through 1000ms cubic-bezier(0.5, 0, 0.8, 0.4) forwards;
+}
+
+.entrance.leaving .entrance-choices {
+  opacity: 0;
+  animation: none;
+  transition: opacity 220ms ease-out;
+}
+
+@keyframes entrance-in {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+@keyframes entrance-through {
+  to {
+    opacity: 0;
+    scale: 3.2;
+  }
+}
+
+@keyframes entrance-fade {
+  to {
+    opacity: 0;
+  }
+}
+
+.entering .controls-bar,
+.entering .grab-switch,
+.entering .hud-toast,
+.entering .hint-pill,
+.entering .help-panel,
+.entering .hand-cursor {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entrance h1,
+  .entrance-choices {
+    animation: none;
+  }
+
+  .entrance.leaving h1 {
+    animation: entrance-fade 400ms ease-out forwards;
   }
 }

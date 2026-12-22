@@ -1,36 +1,15 @@
 import { IS_TOUCH } from "../shared/device";
 import { recall, remember } from "../shared/memory";
-
-const KEYS: Array<[string, string]> = IS_TOUCH
-  ? [
-      ["Drag", "Move through space"],
-      ["Tap a planet", "Fly to it"],
-      ["Drag a planet", "Spin it"],
-      ["Two fingers", "Zoom"],
-      ["Your head", "Look around"],
-    ]
-  : [
-      ["Drag", "Move through space"],
-      ["Click a planet", "Fly to it"],
-      ["Drag a planet", "Spin it"],
-      ["Scroll", "Zoom"],
-      ["Arrow keys", "Jump between planets"],
-      ["+  −", "Zoom"],
-      ["0", "Back to the start"],
-      ["[  ]", "Depth strength"],
-      ["Your head", "Look around"],
-      ["Your hands", "Pinch to grab, both to zoom"],
-    ];
+import type { Guide } from "../shared/types";
 
 /** Buttons hide after this long without the mouse, a finger or a key. */
 const IDLE_MS = 3500;
 
-/** The corner buttons: hand control on or off, and a list of controls for when you forget. */
-export const createControls = (parent: HTMLElement, onHands: (on: boolean) => void) => {
+/** The corner buttons: hand control on or off (or the camera, if you came in without it), and a list of controls for when you forget. */
+export const createControls = (parent: HTMLElement, onHands: (on: boolean) => void, onCamera: () => void) => {
   // Off on phones: you are holding it, and following hands is what heats it most.
   const saved = recall("hands");
   let hands = saved ? saved === "on" : !IS_TOUCH;
-  let camera = true;
 
   const bar = document.createElement("div");
   bar.className = "controls-bar";
@@ -45,22 +24,21 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
   helpButton.textContent = "?";
   helpButton.setAttribute("aria-label", "Controls");
   const handsButton = button("hands-button");
+  let camera = true;
   const showHands = (): void => {
-    handsButton.textContent = !camera ? "Hand control needs your camera" : hands ? "Hand control on" : "Hand control off";
-    handsButton.disabled = !camera;
-    handsButton.setAttribute("aria-pressed", String(hands && camera));
     document.body.classList.toggle("hands-off", !hands || !camera);
+    if (!camera) {
+      handsButton.textContent = "Use my camera";
+      handsButton.removeAttribute("aria-pressed");
+      return;
+    }
+    handsButton.textContent = hands ? "Hand control on" : "Hand control off";
+    handsButton.setAttribute("aria-pressed", String(hands));
   };
 
   const panel = document.createElement("dl");
   panel.className = "help-panel";
-  for (const [key, what] of KEYS) {
-    const term = document.createElement("dt");
-    term.textContent = key;
-    const detail = document.createElement("dd");
-    detail.textContent = what;
-    panel.append(term, detail);
-  }
+  let guide: Guide | null = null;
   parent.append(panel, bar);
 
   const setHelp = (open: boolean): void => {
@@ -68,7 +46,7 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
     helpButton.setAttribute("aria-expanded", String(open));
   };
   const toggleHands = (): void => {
-    if (!camera) return;
+    if (!camera) return onCamera();
     hands = !hands;
     remember("hands", hands ? "on" : "off");
     showHands();
@@ -90,6 +68,8 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
     timer = window.setTimeout(() => document.body.classList.add("idle"), IDLE_MS);
   };
   const onKey = (event: KeyboardEvent): void => {
+    // On the first page only its own buttons work, so nothing else can ask for the camera.
+    if (document.body.classList.contains("entering")) return;
     if (event.metaKey || event.ctrlKey || event.repeat) return;
     if (event.key === "?") setHelp(!panel.classList.contains("visible"));
     else if (event.key === "Escape") setHelp(false);
@@ -107,9 +87,20 @@ export const createControls = (parent: HTMLElement, onHands: (on: boolean) => vo
 
   return {
     get hands(): boolean {
-      return hands;
+      return hands && camera;
     },
-    /** Without a camera there are no hands to follow. */
+    setGuide(to: Guide): void {
+      if (to === guide) return;
+      guide = to;
+      panel.replaceChildren(...to.keys.flatMap(([key, what]) => {
+        const term = document.createElement("dt");
+        term.textContent = key;
+        const detail = document.createElement("dd");
+        detail.textContent = what;
+        return [term, detail];
+      }));
+    },
+    /** Whether the camera is in use, or about to be. Without it there are no hands to follow. */
     setCamera(available: boolean): void {
       if (available === camera) return;
       camera = available;

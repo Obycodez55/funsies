@@ -23,6 +23,8 @@ const MAX_ZOOM = 2.4;
 /** Let go this close to normal size, as a share, and it returns to exactly that. */
 const ZOOM_MAGNET = 0.12;
 const ZOOM_TAU = 0.08;
+/** How far the picture gives when you push past the limit. */
+const STRAIN_ZOOM = 0.22;
 
 /**
  * Where you have moved space to, on a flat map of its planets. Drag it, let go,
@@ -40,6 +42,9 @@ export const createTravel = (stops: Spot[], start: Spot) => {
   let zoom = 1;
   let zoomTarget = 1;
   let zoomStart: number | null = null;
+  let strain = 0;
+  /** Zoom past the limit, as a logarithm. */
+  const beyond = (wanted: number): number => Math.max(Math.log(wanted / MAX_ZOOM), 0);
 
   const land = (): Spot => {
     const x = clamp(at.x + velocity.x * GLIDE_SECONDS, minX, maxX);
@@ -60,13 +65,20 @@ export const createTravel = (stops: Spot[], start: Spot) => {
     at,
 
     get zoom(): number {
-      return zoom;
+      return zoom * (1 + STRAIN_ZOOM * strain);
     },
 
-    /** `by` is the zoom since both hands closed, or null when they aren't zooming. */
-    updateZoom(dt: number, by: number | null): void {
+    /** Leaning on the limit, 0 to 1: it gives a little. */
+    set strain(value: number) {
+      strain = value;
+    },
+
+    /** `by` is the zoom since both hands closed, or null when they aren't zooming. Returns how far past the limit that is. */
+    updateZoom(dt: number, by: number | null): number {
+      let past = 0;
       if (by !== null) {
         zoomStart ??= zoomTarget;
+        past = beyond(zoomStart * by);
         zoomTarget = clamp(zoomStart * by, MIN_ZOOM, MAX_ZOOM);
       } else if (zoomStart !== null) {
         zoomStart = null;
@@ -74,6 +86,7 @@ export const createTravel = (stops: Spot[], start: Spot) => {
       }
       zoom += (zoomTarget - zoom) * (1 - Math.exp(-dt / ZOOM_TAU));
       if (Math.abs(zoomTarget - zoom) < 0.0005) zoom = zoomTarget;
+      return past;
     },
 
     visit(stop: Spot): void {
@@ -104,8 +117,11 @@ export const createTravel = (stops: Spot[], start: Spot) => {
       zoomTarget = 1;
     },
 
-    zoomBy(factor: number): void {
+    /** Returns how far past the limit that would have gone. */
+    zoomBy(factor: number): number {
+      const past = beyond(zoomTarget * factor);
       zoomTarget = clamp(zoomTarget * factor, MIN_ZOOM, MAX_ZOOM);
+      return past;
     },
 
     /** Forget any speed, so letting go now doesn't fling space away. */
