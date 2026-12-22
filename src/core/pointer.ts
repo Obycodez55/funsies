@@ -11,6 +11,7 @@ interface Press {
   y: number;
   fromX: number;
   fromY: number;
+  /** By the event's own clock: the first tap also builds the sound, which holds up whatever comes next. */
   at: number;
   moved: boolean;
   /** Hands are only believed to pinch once they have been seen open. */
@@ -48,7 +49,7 @@ export const createPointerControl = (surface: HTMLElement) => {
     if (slot < 0) return;
     surface.setPointerCapture(event.pointerId);
     const { clientX: x, clientY: y } = event;
-    presses[slot] = { id: event.pointerId, x, y, fromX: x, fromY: y, at: performance.now(), moved: false, shown: false };
+    presses[slot] = { id: event.pointerId, x, y, fromX: x, fromY: y, at: event.timeStamp, moved: false, shown: false };
   };
   const onMove = (event: PointerEvent): void => {
     used(true);
@@ -69,7 +70,7 @@ export const createPointerControl = (surface: HTMLElement) => {
     used(true);
     presses[slot] = null;
     const alone = presses.every((other) => other === null);
-    if (event.type === "pointerup" && alone && !press.moved && performance.now() - press.at < CLICK_MS) {
+    if (event.type === "pointerup" && alone && !press.moved && event.timeStamp - press.at < CLICK_MS) {
       commands.push({ type: "visit", ...toScreen(press.x, press.y) });
     }
   };
