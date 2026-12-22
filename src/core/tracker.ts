@@ -34,6 +34,21 @@ const createDefaultFrameState = (): FrameState => ({
   trackerStatus: "idle",
 });
 
+interface EyePoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Distance between the eyes in units of frame width. Landmark x and z are
+ * normalized by frame width but y by frame height, so y must be rescaled:
+ * otherwise tilting your head stretches the distance and reads as leaning in.
+ * Including z keeps it steady when you turn your head.
+ */
+export const measureEyeDistance = (left: EyePoint, right: EyePoint, videoAspect: number): number =>
+  Math.hypot(right.x - left.x, (right.y - left.y) * videoAspect, right.z - left.z);
+
 interface CalibrationSample {
   eyeDistance: number;
   midX: number;
@@ -86,13 +101,12 @@ export class HeadTracker {
       this.setStatus("initializing");
       await this.initVideo();
       await this.initLandmarker();
-    } catch {
+    } catch (error) {
+      // dispose() resets the status, so work out what went wrong first.
+      const denied = this.frameState.trackerStatus === "permission-denied";
       this.dispose();
-      if (this.frameState.trackerStatus !== "permission-denied") {
-        this.setStatus("error");
-        throw new Error("Face landmarker failed to load.");
-      }
-      throw new Error("Camera permission denied.");
+      this.setStatus(denied ? "permission-denied" : "error");
+      throw error;
     }
 
     const tick = (): void => {
@@ -155,20 +169,23 @@ export class HeadTracker {
     video.style.width = "1px";
     video.style.height = "1px";
     document.body.appendChild(video);
+    this.videoElement = video; // stored now so dispose() cleans up if a later step fails
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      this.stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
         audio: false,
       });
-      video.srcObject = stream;
-      await video.play();
-      this.videoElement = video;
-      this.stream = stream;
-    } catch {
-      this.setStatus("permission-denied");
-      throw new Error("Camera permission denied.");
+    } catch (error) {
+      // Anything else (no camera, camera in use) is not the user saying no.
+      if (error instanceof DOMException && error.name === "NotAllowedError") {
+        this.setStatus("permission-denied");
+      }
+      throw error;
     }
+
+    video.srcObject = this.stream;
+    await video.play();
   }
 
   private async initLandmarker(): Promise<void> {
@@ -231,12 +248,11 @@ export class HeadTracker {
       return;
     }
 
-    // 3D landmark distance is less sensitive to head yaw than the 2D projection.
-    const eyeDistance = Math.hypot(
-      rightEye.x - leftEye.x,
-      rightEye.y - leftEye.y,
-      rightEye.z - leftEye.z,
-    );
+    const videoAspect =
+      this.videoElement && this.videoElement.videoWidth > 0
+        ? this.videoElement.videoHeight / this.videoElement.videoWidth
+        : 0.5625;
+    const eyeDistance = measureEyeDistance(leftEye, rightEye, videoAspect);
     if (eyeDistance <= 0.0001) {
       this.clearFace("no-face");
       return;
@@ -281,10 +297,6 @@ export class HeadTracker {
     // The raw webcam image is unmirrored, so moving right decreases image x.
     const hfovRad = (WEBCAM_HFOV_DEG * Math.PI) / 180;
     const viewWidthCm = 2 * z * Math.tan(hfovRad / 2);
-    const videoAspect =
-      this.videoElement && this.videoElement.videoWidth > 0
-        ? this.videoElement.videoHeight / this.videoElement.videoWidth
-        : 0.5625;
     const viewHeightCm = viewWidthCm * videoAspect;
 
     const x = clamp((this.neutralMidX - midX) * viewWidthCm, -HEAD_X_MAX_CM, HEAD_X_MAX_CM);

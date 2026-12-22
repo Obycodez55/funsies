@@ -134,6 +134,8 @@ window.addEventListener("keydown", handleKeySwitch);
 window.addEventListener("resize", handleResize);
 
 const boot = async (): Promise<void> => {
+  // Draw first: the scene shouldn't wait for the camera prompt or the face model.
+  runtime.start();
   if (!mouseSim) {
     try {
       await tracker.start();
@@ -142,7 +144,6 @@ const boot = async (): Promise<void> => {
       console.info("Tip: append ?sim=mouse to drive the head pose with the pointer.");
     }
   }
-  runtime.start();
 };
 
 void boot();
