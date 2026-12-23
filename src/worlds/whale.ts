@@ -197,7 +197,7 @@ export const createWhale = (shared: Uniforms, pass: Vector4[]) => {
       ${noise(4)}
       void main() {
         vec3 look = normalize(vAt - uEye);
-        vec3 n = normalize(vNormal);
+        vec3 n = unit(vNormal);
         // At its very edge a smooth normal can point away from you: lay it flat there.
         n = normalize(n - look * max(dot(n, look) + 0.01, 0.0));
         vec3 q = vOn;
@@ -255,11 +255,11 @@ export const createWhale = (shared: Uniforms, pass: Vector4[]) => {
         vec3 color = base * (around + direct) * 1.45;
         vec3 shine = reflect(look, n);
         color += (uHigh * 0.45 + uBeam * 0.35) * pow(max(dot(shine, uSunIn), 0.0), 14.0) * 0.5;
-        float rim = pow(1.0 - abs(dot(n, look)), 3.0);
+        float rim = pow(max(1.0 - abs(dot(n, look)), 0.0), 3.0);
         color += (uHigh * 0.55 + uBeam * 0.10) * rim * (0.25 + 0.75 * max(n.y, 0.0));
         vec3 to = uHero - vAt;
         float d2 = dot(to, to);
-        color += (base + 0.02) * uHeroGlow * (0.3 + 0.7 * max(dot(n, to / sqrt(d2)), 0.0)) * 240.0 / (160.0 + d2);
+        color += (base + 0.02) * uHeroGlow * (0.3 + 0.7 * max(dot(n, to / sqrt(max(d2, 1e-4))), 0.0)) * 240.0 / (160.0 + d2);
 
         if (vKind > 2.5) {
           vec3 ball = normalize(fromEye);

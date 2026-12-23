@@ -192,7 +192,7 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
       varying float vWet;
       void main() {
         vec3 look = normalize(vAt - uEye);
-        vec3 n = normalize(vNormal);
+        vec3 n = unit(vNormal);
         float inside = ${side === BackSide ? "1.0" : "0.0"};
         float facing = abs(dot(n, look));
         float v = vOn.y, k = abs(fract(vOn.x * 16.0 / 6.2831853) - 0.5) * 2.0;
@@ -221,7 +221,7 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
         vec3 flesh = mix(uTint, uDeep, clamp(mark * 0.85 + freckle * 0.7 + line * 0.3 + canal * 0.35 + eggs * 0.55 + bead, 0.0, 1.0));
         vec3 color = flesh * daylight(n, vAt) * mix(1.25, 0.85, inside);
         // Light carried round inside the bell and let out at its edges.
-        float edge = pow(1.0 - facing, 3.0);
+        float edge = pow(max(1.0 - facing, 0.0), 3.0);
         color += (uTint * 0.45 + 0.35) * (uHigh * 0.8 + uBeam * 0.45) * edge;
         float beat = 0.62 + 0.38 * sin((uPhase - v * 0.35) * 6.2831853 - 1.0);
         float own = 0.10 + 0.75 * mark + 0.9 * edge + 1.2 * rim + 0.6 * line + 0.45 * canal + 0.18 * muscle + 0.9 * eggs + 1.5 * bead + 0.35 * exp(-v * v * 14.0);
@@ -235,7 +235,7 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
         color = seen(color, look, vWet);
         vec3 add = uBeam * (pow(max(dot(glint, uSunIn), 0.0), 90.0) * 1.1 * (0.25 + 1.5 * net(vAt * 2.0)) + 0.06 * pow(max(dot(glint, uSunIn), 0.0), 7.0)) * (1.0 - inside);
         add += uHigh * 0.22 * smoothstep(0.55, 1.0, glint.y) * (1.0 - inside) * (0.4 + 0.6 * net(vAt));
-        gl_FragColor = vec4(color * alpha + add * exp(-vWet * 0.012), alpha);
+        gl_FragColor = vec4(color * alpha + add * exp(-max(vWet, 0.0) * 0.012), alpha);
       }`,
   });
   const arms = new ShaderMaterial({
@@ -287,7 +287,7 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
       varying float vWet;
       void main() {
         vec3 look = normalize(vAt - uEye);
-        vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt)));
+        vec3 n = unit(cross(dFdx(vAt), dFdy(vAt)));
         if (dot(n, look) > 0.0) n = -n;
         float facing = abs(dot(n, look)), edge = abs(vOn.y);
         float lace = noise3(vOwn * vec3(5.0, 6.0, 3.0));
@@ -617,9 +617,9 @@ export const createSwarm = (shared: Uniforms) => {
         vec3 light = (uHigh * 1.2 + uBeam * 0.5) * (1.0 - 0.45 * uNight);
         float alpha, own;
         if (vPart < 0.5) {
-          float facing = abs(dot(normalize(vNormal), look)), v = vOn.y;
+          float facing = abs(dot(unit(vNormal), look)), v = vOn.y;
           float ribs = 0.5 + 0.5 * cos(vOn.x * 8.0);
-          float edge = pow(1.0 - facing, 2.2);
+          float edge = pow(max(1.0 - facing, 0.0), 2.2);
           alpha = 0.05 + 0.40 * edge + 0.10 * smoothstep(0.86, 1.0, v) + 0.10 * ribs * v;
           own = 0.16 + 0.95 * edge + 0.55 * smoothstep(0.84, 1.0, v) + 0.30 * ribs * v + 0.75 * exp(-v * v * 9.0);
         } else if (vPart < 1.5) {
@@ -633,7 +633,7 @@ export const createSwarm = (shared: Uniforms) => {
         alpha *= 1.0 - 0.35 * uNight;
         vec3 color = pale * light + vShine * (own * own * 1.15 + 0.22 * own) * vBeat * uNight * 0.85 / max(alpha, 0.03);
         color += (vShine * 2.6 + 0.6) * vLit * own * mix(0.8, 2.6, uNight);
-        float clear = exp(-vWet * 0.0072);
+        float clear = exp(-max(vWet, 0.0) * 0.0072);
         gl_FragColor = vec4(mix(water(look), color, clear) * alpha, alpha);
       }`,
   }));

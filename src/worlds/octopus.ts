@@ -112,7 +112,7 @@ const SKIN = /* glsl */ `
   ${noise(4)}
   void main() {
     vec3 look = normalize(vAt - uEye);
-    vec3 n = normalize(vNormal);
+    vec3 n = unit(vNormal);
     if (dot(n, look) > 0.0) n = -n;
     float hidden = 1.0 - max(uAwake, uFear);
     float big = fbm(vSkin * 0.9), fine = noise3(vSkin * 5.2), grit = noise3(vSkin * 12.0);
@@ -173,7 +173,7 @@ const SKIN = /* glsl */ `
     float facing = dot(n, uSunIn);
     float soft = max(facing * 0.75 + 0.25, 0.0);
     vec3 direct = uBeam * soft * reach * (0.34 + 1.2 * net(vAt) + 0.8 * shaft(vAt));
-    float rim = pow(1.0 - abs(dot(n, look)), 3.0);
+    float rim = pow(max(1.0 - abs(dot(n, look)), 0.0), 3.0);
     vec3 color = base * (around + direct);
     color += (uHigh * 0.55 + uBeam * 0.18) * rim * (0.35 + 0.65 * n.y * n.y);
     vec3 shine = reflect(look, n);

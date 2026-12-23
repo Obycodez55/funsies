@@ -14,6 +14,13 @@ const DOWN = new Vector2(0, 1);
  */
 export const createBloom = () => {
   const pass = new UnrealBloomPass(new Vector2(1, 1), 0, 0, 1);
+  // One broken pixel, not a number or endless, would be blurred across everything and turn the
+  // whole screen black. Read its bits: a comparison may be optimised away.
+  const bright = pass.materialHighPassFilter;
+  const reads = "vec4 texel = texture2D( tDiffuse, vUv );";
+  if (!bright.fragmentShader.includes(reads)) throw new Error("three's bloom has changed: broken pixels would get through");
+  bright.fragmentShader = bright.fragmentShader.replace(reads, `${reads}
+    if (any(equal(floatBitsToUint(texel) & 0x7f800000u, uvec4(0x7f800000u)))) texel = vec4(0.0);`);
   const quad = new FullScreenQuad();
   const output = pass.renderTargetsHorizontal[0]!;
 

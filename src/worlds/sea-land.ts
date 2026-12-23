@@ -224,7 +224,7 @@ export const createSeabed = (uniforms: Uniforms): ShaderMaterial => new ShaderMa
     ${noise(4)}
     void main() {
       vec3 look = normalize(vAt - uEye);
-      vec3 n = normalize(vNormal);
+      vec3 n = unit(vNormal);
       if (dot(n, look) > 0.0) n = -n;
       float big = fbm(vAt * 0.33), fine = noise3(vAt * 2.6), grit = noise3(vAt * 7.1);
       vec3 base;
@@ -329,11 +329,11 @@ export const createSeabed = (uniforms: Uniforms): ShaderMaterial => new ShaderMa
         direct = mix(direct, vec3(dot(direct, vec3(0.4, 0.4, 0.2))) * vec3(1.15, 1.0, 0.85), 0.6);
       }
       vec3 color = base * open * (around + direct);
-      color += gloss * (uHigh * 0.5 + uBeam * 0.35) * pow(1.0 - abs(dot(n, look)), 4.0) + gloss * uBeam * 0.5 * pow(max(dot(reflect(look, n), uSunIn), 0.0), 40.0);
+      color += gloss * (uHigh * 0.5 + uBeam * 0.35) * pow(max(1.0 - abs(dot(n, look)), 0.0), 4.0) + gloss * uBeam * 0.5 * pow(max(dot(reflect(look, n), uSunIn), 0.0), 40.0);
       // What glows down here lights the rock.
       vec3 to = uHero - vAt;
       float d2 = dot(to, to);
-      color += base * open * uHeroGlow * (0.25 + 0.75 * max(dot(n, to / sqrt(d2)), 0.0)) * 26.0 / (12.0 + d2);
+      color += base * open * uHeroGlow * (0.25 + 0.75 * max(dot(n, to / sqrt(max(d2, 1e-4))), 0.0)) * 26.0 / (12.0 + d2);
       vec3 beam = vAt - uLampAt;
       float along = length(beam);
       color += base * vec3(1.0, 0.76, 0.40) * uLampOn * smoothstep(0.80, 0.97, dot(beam / along, uLampTo)) * (0.2 + max(dot(n, -beam / along), 0.0)) * 26.0 / (8.0 + along * along * 0.35);

@@ -136,7 +136,7 @@ export const createFish = (shared: Uniforms) => {
       ${noise(2)}
       void main() {
         vec3 look = normalize(vAt - uEye);
-        vec3 n = normalize(vNormal);
+        vec3 n = unit(vNormal);
         if (dot(n, look) > 0.0) n = -n;
         float s = vOn.x, y = vOn.y;
         // Silver below, danfo yellow above, and the bars.
@@ -170,8 +170,8 @@ export const createFish = (shared: Uniforms) => {
         color += (uSky * 0.30 + uBeam * 0.35 + uHigh * 0.5) * pow(max(dot(shine, normalize(vec3(-0.15, 0.80, 0.55))), 0.0), 9.0) * (1.0 - 0.7 * bar) * (vPart > 0.5 ? 0.3 : 0.8);
         vec3 to = uHero - vAt;
         float d2 = dot(to, to);
-        color += base * uHeroGlow * (0.35 + 0.65 * max(dot(n, to / sqrt(d2)), 0.0)) * 30.0 / (20.0 + d2);
-        color += vec3(0.02, 0.26, 0.42) * uNight * pow(1.0 - abs(dot(n, look)), 2.5) * 0.7;
+        color += base * uHeroGlow * (0.35 + 0.65 * max(dot(n, to / sqrt(max(d2, 1e-4))), 0.0)) * 30.0 / (20.0 + d2);
+        color += vec3(0.02, 0.26, 0.42) * uNight * pow(max(1.0 - abs(dot(n, look)), 0.0), 2.5) * 0.7;
         if (vPart < 0.5) color += smoothstep(0.011, 0.005, length(vec2(s - 0.081, y - 0.041))) * (uSky * 0.5 + 0.35);
         gl_FragColor = vec4(seen(color, look, vWet * 0.8), 1.0);
       }`,

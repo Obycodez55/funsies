@@ -94,9 +94,9 @@ export const createAloft = (shared: Uniforms) => {
         ${noise(3)}
         void main() {
           vec3 look = normalize(vAt - uEye);
-          vec3 n = normalize(vNormal);
+          vec3 n = unit(vNormal);
           if (dot(n, look) > 0.0) n = -n;
-          float down = TOP - vAt.y;
+          float down = max(TOP - vAt.y, -4.0);
           float grain = noise3(vOwn * vec3(3.0, 2.2, 0.35)), blot = fbm(vAt * 0.55);
           vec3 wood = mix(vec3(0.10, 0.060, 0.036), vec3(0.34, 0.21, 0.12), 0.25 * grain + 0.75 * blot);
           // Weed, thickest just under the surface.

@@ -23,6 +23,11 @@ export const WATER = /* glsl */ `
   uniform float uNight, uTime;
   uniform sampler2D uWaves;
   const float TOP = ${TOP.toFixed(1)};
+  /** Like normalize, but safe when a fold is so exactly edge-on that it faces nowhere. */
+  vec3 unit(vec3 v) {
+    float l = dot(v, v);
+    return l > 1e-14 ? v * inversesqrt(l) : vec3(0.0, 0.0, 1.0);
+  }
   vec3 water(vec3 d) {
     vec3 c = mix(uMid, uHigh, smoothstep(-0.02, 0.62, d.y));
     c = mix(c, uLow, smoothstep(0.03, -0.42, d.y));
@@ -32,7 +37,8 @@ export const WATER = /* glsl */ `
   }
   /** Red goes first, then green. wet is how much water you look through. */
   vec3 seen(vec3 color, vec3 d, float wet) {
-    vec3 clear = exp(-wet * vec3(0.021, 0.0098, 0.0082));
+    // The thinnest triangles overshoot their own edges, even to less than no water at all.
+    vec3 clear = exp(-max(wet, 0.0) * vec3(0.021, 0.0098, 0.0082));
     return color * clear + water(d) * (1.0 - clear);
   }
   /** Where the waves gather the light: the same shafts wherever you ask. */
