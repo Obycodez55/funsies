@@ -8,6 +8,7 @@ import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { IS_TOUCH } from "../shared/device";
 import { clamp, lerp, smooth } from "../shared/math";
 import { defaultGradeProfile, spaceBloomProfile } from "../shared/postfx";
+import { createRecordings } from "../core/island-recordings";
 import { createIslandEngine } from "../core/island-sound";
 import type { Voice } from "../core/audio";
 import type { AppContext, SceneModule, Touchable } from "../shared/types";
@@ -24,6 +25,7 @@ import { createFarLights, createFlare, createHorizon, createPane, createSurface,
 import { createSpray, type Spray } from "./island-spray";
 import { createStir, type Stir } from "./island-stir";
 import { createCrabs, createDolphins, createFalls, createFire, createLantern, createPalms, createStar, FALLS_FOOT } from "./island-things";
+import { createPhotos } from "./island-photos";
 import { createPicker, type Hit, type Pickable, type Place } from "./island-touch";
 import { NOISE_MAP } from "./space-look";
 
@@ -283,8 +285,10 @@ export const createIslandWorld = (): IslandWorld => {
   let frame = 0;
   let shadedAt = -1;
 
+  const photos = createPhotos();
+
   const build = async (context: AppContext): Promise<void> => {
-    const shared = { uNoise: NOISE_MAP, uTime: clock, uGlow: glow, uLooker: looker, uShadow: shadow, uShadowFrom: shadowFrom, uCasting: casting, uGlass: rig.glass, uBlaze: blaze, uLantern: lantern, uShake: shaking, ...hours.uniforms };
+    const shared = { uNoise: NOISE_MAP, uTime: clock, uGlow: glow, uLooker: looker, uShadow: shadow, uShadowFrom: shadowFrom, uCasting: casting, uGlass: rig.glass, uBlaze: blaze, uLantern: lantern, uShake: shaking, ...photos.uniforms, ...hours.uniforms };
     const shadowSize = context.software ? 512 : IS_TOUCH ? 1024 : 2048;
     const depthOnly = (size: number): WebGLRenderTarget => {
       const target = new WebGLRenderTarget(size, size);
@@ -466,8 +470,12 @@ export const createIslandWorld = (): IslandWorld => {
     async init(context) {
       ctx = context;
       await build(context);
+      // With no graphics card they would cost more than they add.
+      if (ctx && !context.software) void photos.load(context.renderer);
       if (!ctx) return;
-      voice = context.audio.add(createIslandEngine);
+      const recordings = createRecordings();
+      recordings.load();
+      voice = context.audio.add((out) => createIslandEngine(out, recordings));
       voice.rest(true);
       context.scene.add(rig.root);
     },
@@ -477,6 +485,7 @@ export const createIslandWorld = (): IslandWorld => {
     },
     update(dt) {
       clock.value += dt;
+      photos.tick(dt, way > 0 && rig.root.visible);
       glow.value = blink(clock.value);
       if (way === 1 && chosen === null) {
         stayed += dt;
@@ -692,6 +701,7 @@ export const createIslandWorld = (): IslandWorld => {
       rig.root.removeFromParent();
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
       for (const plants of planted) plants.dispose();
+      photos.dispose();
       mirror.dispose();
       stir?.dispose();
       voice?.dispose();

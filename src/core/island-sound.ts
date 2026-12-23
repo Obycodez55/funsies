@@ -1,5 +1,6 @@
 import { IS_TOUCH } from "../shared/device";
 import { smooth } from "../shared/math";
+import type { Recordings } from "./island-recordings";
 
 export interface IslandMix {
   /** How near you are to being there: silent up in the clouds, 1 once you have landed. */
@@ -35,8 +36,16 @@ const chorus = (hour: number) => ({
   city: Math.max(smooth(17, 20, hour), 1 - smooth(4, 7.5, hour)) * 0.75 + 0.25,
 });
 
-/** The island: small waves, wind in the palms, whatever sings at that hour, and a far-off city. All of it generated. */
-export const createIslandEngine = (context: BaseAudioContext) => {
+/** Seconds for the real sea and birds to take over from the generated ones. */
+const HANDOVER = 3;
+/** How loud each recording plays. */
+const [SEA, FALLS, BIRDS] = [0.18, 0.22, 0.4];
+
+/**
+ * The island: small waves, wind in the palms, whatever sings at that hour, and a far-off city.
+ * The sea, the falls and the birds are recordings once those arrive. Everything else is generated.
+ */
+export const createIslandEngine = (context: BaseAudioContext, recordings?: Recordings) => {
   const seconds = 5;
   const buffer = context.createBuffer(2, context.sampleRate * seconds, context.sampleRate);
   for (let channel = 0; channel < 2; channel++) {
@@ -82,7 +91,7 @@ export const createIslandEngine = (context: BaseAudioContext) => {
     source.connect(filter).connect(level).connect(pan);
     source.start(0, Math.random() * seconds);
     sources.push(source);
-    return { filter, level: level.gain, pan: pan.pan };
+    return { source, filter, level: level.gain, pan: pan.pan };
   };
 
   const deep = layer("lowpass", 380, 0.4, 0.6, hood);
@@ -151,6 +160,35 @@ export const createIslandEngine = (context: BaseAudioContext) => {
     note(at, pitch, pitch * (1.5 + 0.6 * Math.random()), 0.05 + 0.06 * Math.random(), level, side, out);
   };
 
+  /** The recordings, once they are playing, and how far they have taken over. */
+  let real: { sea: { level: AudioParam; pan: AudioParam; at: number }[]; falls: { level: AudioParam; pan: AudioParam }; birds: AudioParam[] } | null = null;
+  let taken = 0;
+  let asked = false;
+  let done = false;
+  let gone = false;
+  const bringIn = async (): Promise<void> => {
+    asked = true;
+    const loops = await recordings?.open(context);
+    if (!loops || gone) return;
+    const track = (name: Parameters<typeof loops.play>[0], from: number, speed: number, to: AudioNode, at: number) => {
+      const level = context.createGain();
+      level.gain.value = 0;
+      const pan = panned(to, at);
+      sources.push(loops.play(name, from, speed, level));
+      level.connect(pan);
+      return { level: level.gain, pan: pan.pan, at };
+    };
+    // The same beach heard twice, far apart in time and at different speeds, so waves come in along the whole shore and never repeat.
+    const start = Math.random();
+    real = {
+      sea: [track("waves", start, 1, hood, -0.4), track("waves", start + 0.45, 0.93, hood, 0.45)],
+      falls: track("falls", start, 1, hood, 0),
+      birds: [track("birds", start, 1, trees, -0.3), track("birds", start + 0.4, 1.05, trees, 0.5)].map(({ level }) => level),
+    };
+  };
+  /** What the recordings replace. Stopped once nobody can hear it, to save the work. */
+  const standIns = [deep, pour, spatter, ...shores.flatMap(({ wash, fizz }) => [wash, fizz])];
+
   let time = Math.random() * 100;
   let dripIn = 0;
   let crackIn = 0;
@@ -195,18 +233,37 @@ export const createIslandEngine = (context: BaseAudioContext) => {
       };
       const sings = chorus(hour);
       const open = 0.62 + 0.38 * lean;
+      if (!asked && recordings) void bringIn();
+      if (real && taken < 1) {
+        taken = Math.min(taken + dt / HANDOVER, 1);
+        if (taken === 1) for (const { source } of standIns) source.stop(now + 1.5);
+      }
+      /** The stand-ins were turned right down last time round. */
+      const replaced = done;
+      done = taken === 1;
+      const made = Math.cos((taken * Math.PI) / 2);
+      if (real) {
+        const played = Math.sin((taken * Math.PI) / 2);
+        for (const { level, pan, at } of real.sea) {
+          to(level, SEA * open * played);
+          to(pan, Math.max(-1, Math.min(1, at - side * 0.35)));
+        }
+        to(real.falls.level, FALLS * falls * played);
+        to(real.falls.pan, fallsAt * 0.7);
+        real.birds.forEach((level, i) => to(level, BIRDS * (i ? 0.5 : 1) * sings.birds ** 0.7 * open * played, 0.6));
+      }
       to(master.gain, near * loud, 0.15);
       to(hood.frequency, 6500 + 6500 * lean);
-      to(deep.level, 0.012 * open);
-      for (const { at, wash, fizz, pace, off } of shores) {
+      if (!replaced) to(deep.level, 0.012 * open * made);
+      if (!replaced) for (const { at, wash, fizz, pace, off } of shores) {
         // It gathers, breaks, and slides back slower than it came.
         const phase = (time * pace + off + 0.09 * Math.sin(time * 0.19 + off * 9)) % 1;
         const swell = phase < 0.3 ? smooth(0, 0.3, phase) : Math.pow(1 - (phase - 0.3) / 0.7, 1.7);
         const back = phase < 0.24 ? 0 : Math.exp(-(phase - 0.24) * 6) * smooth(0.24, 0.32, phase);
-        to(wash.level, (0.010 + 0.092 * swell) * open, 0.12);
+        to(wash.level, (0.010 + 0.092 * swell) * open * made, 0.12);
         // Bright as it breaks: it is the hiss that says water, not the rumble.
         to(wash.filter.frequency, 620 + 900 * swell, 0.12);
-        to(fizz.level, (0.003 + 0.046 * back) * open, 0.1);
+        to(fizz.level, (0.003 + 0.046 * back) * open * made, 0.1);
         to(wash.pan, Math.max(-1, Math.min(1, at - side * 0.35)));
         to(fizz.pan, Math.max(-1, Math.min(1, at - side * 0.35)));
       }
@@ -231,7 +288,7 @@ export const createIslandEngine = (context: BaseAudioContext) => {
         }
         cricket.next = at + cricket.every * (0.85 + 0.3 * Math.random()) + (Math.random() < 0.05 ? 2.5 : 0);
       }
-      if (sings.birds > 0.02 && near > 0.5) {
+      if (sings.birds > 0.02 && near > 0.5 && taken < 0.5) {
         for (const singer of singers) {
           if (now < singer.next) continue;
           const end = sing(singer, now + 0.04, 0.052 * sings.birds ** 0.5 * (0.6 + 0.4 * Math.random()) * open);
@@ -240,7 +297,7 @@ export const createIslandEngine = (context: BaseAudioContext) => {
       }
       // Small water under the jetty and round the rocks, between the waves.
       lapIn -= dt;
-      if (lapIn < 0 && near > 0.5) {
+      if (lapIn < 0 && near > 0.5 && taken < 0.5) {
         const where = Math.random() * 1.6 - 0.8;
         const count = 1 + Math.floor(Math.random() * 3);
         for (let i = 0; i < count; i++) drip(now + 0.02 + i * (0.07 + 0.09 * Math.random()), (0.012 + 0.016 * Math.random()) * open, where, hood);
@@ -253,10 +310,12 @@ export const createIslandEngine = (context: BaseAudioContext) => {
         burst(now, "highpass", 1500 + 2500 * Math.random(), 0.8, 0.012 + 0.02 * Math.random(), (0.05 + 0.13 * Math.random() ** 3) * Math.min(fire, 1), fireAt);
         crackIn = Math.random() < 0.3 ? 0.03 : 0.1 + 0.55 * Math.random();
       }
-      to(pour.level, 0.085 * falls * (0.92 + 0.08 * Math.sin(time * 5.1)));
-      to(spatter.level, 0.034 * falls);
-      to(pour.pan, fallsAt * 0.7);
-      to(spatter.pan, fallsAt * 0.7);
+      if (!replaced) {
+        to(pour.level, 0.085 * falls * made * (0.92 + 0.08 * Math.sin(time * 5.1)));
+        to(spatter.level, 0.034 * falls * made);
+        to(pour.pan, fallsAt * 0.7);
+        to(spatter.pan, fallsAt * 0.7);
+      }
 
       to(stirred.level, 0.16 * stir, 0.06);
       to(stirred.filter.frequency, 420 + 900 * stir, 0.06);
@@ -359,6 +418,7 @@ export const createIslandEngine = (context: BaseAudioContext) => {
       [2637, 2093, 1760, 1319].forEach((pitch, i) => note(now + i * 0.085, pitch, pitch * 0.998, 0.9 - 0.1 * i, 0.022, side * (1 - i * 0.2)));
     },
     dispose(): void {
+      gone = true;
       for (const source of sources) source.stop();
       limiter.disconnect();
     },

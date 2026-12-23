@@ -58,6 +58,8 @@ pnpm build
 pnpm preview
 ```
 
+Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it at funsies.obycodez.com.
+
 ## Foundation Modules
 
 - `src/core/tracker.ts` — webcam to head position: calibrated pose estimation, 1-euro filtering, face-count gating
@@ -71,6 +73,9 @@ pnpm preview
 - `src/worlds/space.ts` — the space world, a shallow box behind the screen
 - `src/worlds/belt.ts` — the asteroid belt: it streams past, parts around your hand, and feeds the black hole
 - `src/worlds/space-look.ts` — how space is painted: planet air and clouds, the Sun, rock, the Milky Way
+- `src/worlds/island.ts` and the `island-*` files beside it — the island off Lagos that you fall to from Earth
+- `src/worlds/island-photos.ts` — real sand, rock and bark for the island, a sharp set and a light one for phones. The photos are from [Poly Haven](https://polyhaven.com) (CC0): `coast_sand_01`, `damp_beach_sand`, `seaside_rock`, `mossy_rock`, `palm_bark`
+- `src/core/island-sound.ts`, `src/core/island-recordings.ts` — the island's sound: a recorded sea, waterfall and birds, with generated ones standing in until they arrive, and everything else generated. The recordings are from [Freesound](https://freesound.org) (CC0): [Gentle Waves - Quiet Beach](https://freesound.org/people/amholma/sounds/376795/) by amholma, [Waterfall sound](https://freesound.org/people/Tom_Kaszuba/sounds/660259/) by Tom_Kaszuba, and [South Africa - St. Lucia Forest & Bird Ambience](https://freesound.org/people/EpicWizard/sounds/394291/) by EpicWizard. They have been filtered, looped and shortened
 - `src/worlds/space-sights.ts` — stars, Io, Europa and Enceladus, the comet, black hole, galaxy and shooting stars
 - `src/core/space-sound.ts` — generated sound for space, driven by head movement; phones get a lighter version
 - `src/core/pointer.ts` — mouse, touch and keyboard, which take hold of things by the same rules as hands

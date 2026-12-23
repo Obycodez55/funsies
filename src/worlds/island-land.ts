@@ -10,7 +10,7 @@ import { LIGHT_AT, SEA_Y } from "./fall-path";
  */
 
 /** What a surface is made of. The shader knows how each one takes the light. */
-export const KIND = { plain: 0, land: 1, leaf: 2, tin: 3, glow: 4, wall: 5, stone: 6 } as const;
+export const KIND = { plain: 0, land: 1, leaf: 2, tin: 3, glow: 4, wall: 5, stone: 6, bark: 7 } as const;
 export type Kind = (typeof KIND)[keyof typeof KIND];
 
 /** The house looks a little to the right, so you see its left side as well. */
@@ -275,7 +275,7 @@ export const addPalm = async (pause: () => Promise<void>, solid: Solid, x: numbe
   trunk.setIndex(index);
   trunk.computeVertexNormals();
   const bark = [0x7a6653, 0x5c4a3b].map((of) => new Color(of).toArray() as [number, number, number]);
-  solid.add(trunk, null, (i) => bark[Math.floor(i / sides) % 2]!, KIND.plain, (p) => ((p.y - foot.y) / tall) ** 2 * 0.35);
+  solid.add(trunk, null, (i) => bark[Math.floor(i / sides) % 2]!, KIND.bark, (p) => ((p.y - foot.y) / tall) ** 2 * 0.35);
 
   const top = spine(1);
   const random = (i: number): number => {

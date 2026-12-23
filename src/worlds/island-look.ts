@@ -5,6 +5,7 @@ import {
 import { LIGHT_AT, SCREEN_VERTEX, SEA_Y } from "./fall-path";
 import { lerp, smooth } from "../shared/math";
 import { FALLS, FIRE_AT, HOUSE_FRONT, KIND, land, LAND_MAP, LANTERN_AT, WINDOW_SIZE } from "./island-land";
+import { PHOTOS } from "./island-photos";
 import { noise } from "./space-look";
 
 type Pause = () => Promise<void>;
@@ -367,7 +368,7 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
     uniform mat4 uPlace, uShadowFrom;
     uniform float uTime, uCasting;
     uniform vec3 uShake;
-    varying vec3 vPlace, vNormal, vColor;
+    varying vec3 vPlace, vNormal, vColor, vStill;
     varying float vKind;
     void main() {
       vec3 p = position;
@@ -380,6 +381,7 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         float own = fract(sin(dot(instanceMatrix[3].xz, vec2(12.99, 78.23))) * 43758.5);
         if (abs(aKind.x - 2.0) < 0.5) vColor *= mix(vec3(0.78, 0.86, 0.80), vec3(1.30, 1.12, 0.95), own);
       #endif
+      vStill = (uPlace * vec4(p, 1.0)).xyz;
       // Slow gusts, and a quicker flutter at the tips.
       float gust = 0.55 + 0.45 * sin(uTime * 0.31 + p.x * 0.05);
       float t = uTime * 1.15 + p.x * 0.22 + p.z * 0.13;
@@ -397,15 +399,18 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
   fragmentShader: /* glsl */ `
     uniform vec3 uLooker;
     uniform float uGlow, uTime, uCasting, uGlass, uBlaze, uLantern;
-    varying vec3 vPlace, vNormal, vColor;
+    /** Where it stands with no wind, so bark moves with its tree. */
+    varying vec3 vPlace, vNormal, vColor, vStill;
     varying float vKind;
     ${HOUR}
     ${noise(3)}
     ${SKY}
     ${LAMPS}
     ${SHADOWS}
+    ${PHOTOS}
     void main() {
       float high = vPlace.y - (${SEA});
+      vec3 along = dFdx(vPlace), down = dFdy(vPlace);
       if (uCasting > 0.5) { gl_FragColor = vec4(1.0); return; }
       if (high < 0.0) discard;
       vec3 look = uLooker - vPlace;
@@ -422,41 +427,78 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
       vec3 base = vColor;
       float open = 1.0, wet = 0.0;
       // Detail finer than a pixel can only sparkle, so it fades to its average first.
-      float dot_ = sqrt(length(dFdx(vPlace)) * length(dFdy(vPlace)));
+      float dot_ = sqrt(length(along) * length(down));
       #define SEEN(fine) (1.0 - smoothstep(0.40, 1.30, dot_ * (fine)))
-      float mottle = fbm(vPlace * 1.4), grain = mix(0.5, noise3(vPlace * 9.0), SEEN(9.0));
+      // Once the photographs are in, whatever they cover isn't worked out by hand as well.
+      bool drawn = uReal < 1.0, pictured = !drawn && (kind == ${KIND.stone} || kind == ${KIND.bark});
+      float mottle = fbm(vPlace * 1.4), grain = pictured ? 0.5 : mix(0.5, noise3(vPlace * 9.0), SEEN(9.0));
       if (kind == ${KIND.land}) {
         open = vColor.r;
-        float fine = mix(0.5, noise3(vPlace * 27.0), SEEN(27.0));
+        bool sandy = high < 0.6;
+        float fine = drawn || !sandy ? mix(0.5, noise3(vPlace * 27.0), SEEN(27.0)) : 0.5;
         vec3 earth = mix(vec3(0.15, 0.10, 0.065), vec3(0.24, 0.18, 0.115), mottle);
-        vec3 grass = mix(vec3(0.050, 0.092, 0.026), vec3(0.150, 0.190, 0.056), fbm(vPlace * 6.5 + 3.0)) * (0.75 + 0.5 * fine);
+        vec3 grass = mix(vec3(0.050, 0.092, 0.026), vec3(0.150, 0.190, 0.056), sandy ? 0.5 : fbm(vPlace * 6.5 + 3.0)) * (0.75 + 0.5 * fine);
         vec3 stone = mix(vec3(0.10, 0.09, 0.085), vec3(0.28, 0.25, 0.225), mottle) * (0.8 + 0.4 * grain);
         vec3 sand = mix(vec3(0.42, 0.33, 0.22), vec3(0.56, 0.455, 0.315), mottle + 0.12 * (grain - 0.5)) * (0.90 + 0.20 * fine);
+        vec3 lean = vec3(0.0);
+        // Dry sand from one picture at two sizes, so it never repeats, and packed damp sand by the water.
+        float damp = smoothstep(0.62, 0.22, high + 0.25 * (mottle - 0.5));
+        if (uReal > 0.0 && high < 3.0) {
+          const mat2 ASKEW = mat2(0.8, 0.6, -0.6, 0.8);
+          vec2 at = vPlace.xz, big = ASKEW * at;
+          vec3 tone = TONE(uSandTone, at / 6.0, along.xz / 6.0, down.xz / 6.0);
+          tone *= mix(vec3(1.0), TONE(uSandTone, big / 17.0, ASKEW * along.xz / 17.0, ASKEW * down.xz / 17.0), 0.55);
+          vec2 bump = BUMP(uSandBump, at / 6.0, along.xz / 6.0, down.xz / 6.0);
+          if (damp > 0.0) {
+            tone = mix(tone, TONE(uDampTone, at / 2.6, along.xz / 2.6, down.xz / 2.6), damp);
+            bump = mix(bump, BUMP(uDampBump, at / 2.6, along.xz / 2.6, down.xz / 2.6), damp);
+          }
+          sand = mix(sand, mix(vec3(0.44, 0.35, 0.235), vec3(0.535, 0.43, 0.295), mottle) * tone, uReal);
+          lean = vec3(bump.x, 0.0, -bump.y) * uReal;
+        }
         base = mix(earth, grass, smoothstep(0.26, 0.40, mottle + 0.12 * (normal.y - 0.8)));
         vec3 broken = vec3(0.0);
         float steep = smoothstep(0.70, 0.52, normal.y + 0.18 * (mottle - 0.5));
-        base = mix(base, stone, steep);
         // The cliff round the back is bare rock: laid down in beds, split from top to bottom, green where the falls keep it wet.
         vec2 cove = vec2(vPlace.x - (${FALLS.x.toFixed(2)}), vPlace.z - (${FALLS.lip.toFixed(2)}));
         float cliff = smoothstep(6.0, 3.0, cove.y) * smoothstep(11.5, 7.5, abs(cove.x)) * smoothstep(0.90, 0.76, normal.y + 0.10 * (mottle - 0.5)) * smoothstep(0.1, 0.5, high);
+        vec3 face = vec3(1.0), jut = vec3(0.0);
+        if (uReal > 0.0 && max(steep, cliff) > 0.01) wrap(uStoneTone, uStoneBump, vPlace / 3.0, along / 3.0, down / 3.0, flat_, face, jut);
+        if (uReal > 0.0 && cliff > 0.01) {
+          // The great cracks and blocks, much bigger. Only a little of its lichen, or the whole face turns to speckle.
+          vec3 tone, lean;
+          wrap(uCliffTone, uCliffBump, vPlace.yzx / 7.5 + 0.37, along.yzx / 7.5, down.yzx / 7.5, flat_.yzx, tone, lean);
+          face *= mix(vec3(1.0), tone, 0.42);
+          jut = jut * 0.9 + lean.zxy * 2.6;
+        }
+        base = mix(base, mix(stone, mix(vec3(0.13, 0.115, 0.105), vec3(0.22, 0.195, 0.175), mottle) * face, uReal), steep);
         if (cliff > 0.01) {
-          float beds = noise3(vec3(vPlace.x * 0.35, vPlace.y * 3.4 + mottle * 1.6, 2.0)), fineBeds = noise3(vec3(vPlace.x * 0.9, vPlace.y * 11.0 + mottle * 3.0, 5.0));
+          float beds = noise3(vec3(vPlace.x * 0.35, vPlace.y * 3.4 + mottle * 1.6, 2.0)), fineBeds = drawn ? noise3(vec3(vPlace.x * 0.9, vPlace.y * 11.0 + mottle * 3.0, 5.0)) : 0.5;
           float crack = abs(noise3(vec3(vPlace.x * 1.5 + mottle, vPlace.y * 0.45, vPlace.z * 1.5)) - 0.5);
           vec3 rock = mix(vec3(0.030, 0.031, 0.033), vec3(0.125, 0.120, 0.114), 0.10 + 0.55 * beds + 0.35 * mix(0.5, fineBeds, SEEN(11.0)) + 0.25 * (grain - 0.5));
+          rock = mix(rock, mix(vec3(0.050, 0.050, 0.051), vec3(0.108, 0.103, 0.097), 0.2 + 0.6 * beds) * face, uReal);
+          // Ledges: each bed is lit along its top and dark underneath.
+          float under = noise3(vec3(vPlace.x * 0.35, (vPlace.y + 0.16) * 3.4 + mottle * 1.6, 2.0)) - beds;
+          rock *= 1.0 - uReal * clamp(under * 1.1, -0.25, 0.32);
+          broken.y = -under * 1.6 * uReal;
           rock *= 1.0 - 0.40 * smoothstep(0.05, 0.0, crack) * smoothstep(0.45, 0.65, mottle);
           float moss = smoothstep(0.42, 0.62, mottle + 0.35 * smoothstep(3.4, 1.0, abs(cove.x)) + 0.25 * normal.y - 0.12);
-          rock = mix(rock, mix(vec3(0.026, 0.050, 0.014), vec3(0.075, 0.110, 0.030), grain), moss * 0.85);
+          rock = mix(rock, mix(vec3(0.026, 0.050, 0.014), vec3(0.075, 0.110, 0.030), grain) * mix(vec3(1.0), face, 0.7 * uReal), moss * 0.85);
           rock *= 1.0 - 0.45 * smoothstep(2.6, 0.9, abs(cove.x) + 0.8 * (mottle - 0.5));
           base = mix(base, rock, cliff);
-          // Every bed sticks out a little over the one below, and the face is broken into blocks.
-          vec3 q = vec3(vPlace.x * 1.1, vPlace.y * 2.6 + mottle * 1.2, vPlace.z * 1.1), e = vec3(0.10, 0.0, 0.0);
-          #define FACE(at) (abs(noise3(at) - 0.5) * 1.5 + 0.55 * abs(noise3((at) * 2.7) - 0.5))
-          float here = FACE(q);
-          vec3 dent = vec3(FACE(q + e.xyy) - here, FACE(q + e.yxy) - here, FACE(q + e.yyx) - here) / 0.10;
-          broken = dent * 0.55 * cliff;
-          base *= mix(1.0, 0.45 + 1.1 * smoothstep(0.0, 0.40, here), cliff);
+          if (drawn) {
+            // Every bed sticks out a little over the one below, and the face is broken into blocks.
+            vec3 q = vec3(vPlace.x * 1.1, vPlace.y * 2.6 + mottle * 1.2, vPlace.z * 1.1), e = vec3(0.10, 0.0, 0.0);
+            #define FACE(at) (abs(noise3(at) - 0.5) * 1.5 + 0.55 * abs(noise3((at) * 2.7) - 0.5))
+            float here = FACE(q);
+            vec3 dent = vec3(FACE(q + e.xyy) - here, FACE(q + e.yxy) - here, FACE(q + e.yyx) - here) / 0.10;
+            broken += dent * 0.55 * (1.0 - uReal) * cliff;
+            base *= mix(1.0, 0.45 + 1.1 * smoothstep(0.0, 0.40, here), cliff * (1.0 - uReal));
+          }
         }
-        base = mix(sand, base, max(smoothstep(0.95, 1.40, high + 0.7 * (mottle - 0.5)), cliff));
+        float soil = max(smoothstep(0.95, 1.40, high + 0.7 * (mottle - 0.5)), cliff);
+        lean = lean * 0.75 * (1.0 - soil) + jut * 0.95 * uReal * max(steep * soil, cliff);
+        base = mix(sand, base, soil);
         base = mix(base, sand * 0.8, vColor.g * 0.8);
         wet = smoothstep(0.30, 0.08, high + 0.12 * (mottle - 0.5));
         // A line of dried weed where the last tide stopped.
@@ -464,10 +506,13 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         // Small bumps, so it isn't smooth as clay. Closer to, smaller ones.
         float inland = smoothstep(0.7, 1.6, high);
         vec3 q = vPlace * mix(2.3, 3.6, inland), r = vPlace * 11.0;
-        vec2 tip = vec2(noise3(q + vec3(0.35, 0.0, 0.0)) - noise3(q - vec3(0.35, 0.0, 0.0)), noise3(q + vec3(0.0, 0.0, 0.35)) - noise3(q - vec3(0.0, 0.0, 0.35)));
-        vec2 dip = vec2(noise3(r + vec3(0.4, 0.0, 0.0)) - noise3(r - vec3(0.4, 0.0, 0.0)), noise3(r + vec3(0.0, 0.0, 0.4)) - noise3(r - vec3(0.0, 0.0, 0.4)));
-        tip = tip * mix(0.22, 0.75, inland) + dip * 0.16 * SEEN(11.0);
-        normal = normalize(normal - (1.0 - 0.7 * wet) * vec3(tip.x, 0.0, tip.y) - broken);
+        vec2 tip = vec2(0.0), dip = vec2(0.0);
+        if (drawn || soil > 0.0) {
+          tip = vec2(noise3(q + vec3(0.35, 0.0, 0.0)) - noise3(q - vec3(0.35, 0.0, 0.0)), noise3(q + vec3(0.0, 0.0, 0.35)) - noise3(q - vec3(0.0, 0.0, 0.35)));
+          dip = vec2(noise3(r + vec3(0.4, 0.0, 0.0)) - noise3(r - vec3(0.4, 0.0, 0.0)), noise3(r + vec3(0.0, 0.0, 0.4)) - noise3(r - vec3(0.0, 0.0, 0.4)));
+          tip = (tip * mix(0.22, 0.75, inland) + dip * 0.16 * SEEN(11.0)) * (1.0 - uReal * (1.0 - soil));
+        }
+        normal = normalize(normal - (1.0 - 0.7 * wet) * vec3(tip.x, 0.0, tip.y) - broken + lean * (1.0 - 0.6 * wet));
       } else if (kind == ${KIND.leaf}) {
         // New growth is yellower, old growth bluer, in drifts across the whole wood.
         base *= mix(vec3(0.72, 0.88, 1.02), vec3(1.32, 1.16, 0.72), smoothstep(0.25, 0.75, noise3(vPlace * 0.55 + 4.0))) * (0.72 + 0.56 * mottle);
@@ -485,27 +530,45 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         base = mix(base, vec3(0.17, 0.155, 0.11), 0.7 * smoothstep(0.75, 0.05, floor_ + 0.6 * (run - 0.5)));
       } else if (kind == ${KIND.stone}) {
         // Split and pitted, with pale crusts of lichen, darker where the sea reaches.
-        vec3 q = vPlace * vec3(2.0, 2.9, 2.0);
-        vec3 e = vec3(0.12, 0.0, 0.0);
+        if (uReal < 1.0) {
+          vec3 q = vPlace * vec3(2.0, 2.9, 2.0);
+          vec3 e = vec3(0.12, 0.0, 0.0);
         #define PITS(at) (abs(fbm(at) - 0.44) * 1.7 + 0.10 * noise3((at) * 4.0))
-        float here = PITS(q);
-        vec3 dent = vec3(PITS(q + e.xyy) - here, PITS(q + e.yxy) - here, PITS(q + e.yyx) - here) / 0.12;
-        normal = normalize(normal - 0.34 * dent);
-        base = mix(vec3(0.115, 0.10, 0.09), vec3(0.29, 0.26, 0.23), mottle * 0.7 + 0.45 * grain) * (0.80 + 0.35 * smoothstep(0.0, 0.22, here));
-        // Splits running one way through it, each opening and closing along its length.
-        float split = vPlace.x * 0.9 + vPlace.y * 0.55 - vPlace.z * 0.5 + 0.9 * mottle;
-        float open_ = smoothstep(0.50, 0.68, noise3(vPlace * 1.3 + 17.0));
-        base *= 1.0 - 0.55 * open_ * smoothstep(0.045, 0.0, abs(fract(split) - 0.5));
-        base = mix(base, vec3(0.36, 0.35, 0.26), 0.6 * smoothstep(0.58, 0.70, fbm(vPlace * 3.1 + 7.0)) * smoothstep(0.5, 1.1, high) * smoothstep(0.1, 0.6, normal.y));
+          float here = PITS(q);
+          vec3 dent = vec3(PITS(q + e.xyy) - here, PITS(q + e.yxy) - here, PITS(q + e.yyx) - here) / 0.12;
+          normal = normalize(normal - 0.34 * dent);
+          base = mix(vec3(0.115, 0.10, 0.09), vec3(0.29, 0.26, 0.23), mottle * 0.7 + 0.45 * grain) * (0.80 + 0.35 * smoothstep(0.0, 0.22, here));
+          // Splits running one way through it, each opening and closing along its length.
+          float split = vPlace.x * 0.9 + vPlace.y * 0.55 - vPlace.z * 0.5 + 0.9 * mottle;
+          float open_ = smoothstep(0.50, 0.68, noise3(vPlace * 1.3 + 17.0));
+          base *= 1.0 - 0.55 * open_ * smoothstep(0.045, 0.0, abs(fract(split) - 0.5));
+          base = mix(base, vec3(0.36, 0.35, 0.26), 0.6 * smoothstep(0.58, 0.70, fbm(vPlace * 3.1 + 7.0)) * smoothstep(0.5, 1.1, high) * smoothstep(0.1, 0.6, normal.y));
+        }
+        if (uReal > 0.0) {
+          vec3 tone, lean;
+          wrap(uStoneTone, uStoneBump, vPlace / 2.4, along / 2.4, down / 2.4, flat_, tone, lean);
+          // Granite close to; cracks and lichen, from the cliff's picture, further off.
+          vec3 old, split;
+          wrap(uCliffTone, uCliffBump, vPlace / 4.6 + 0.21, along / 4.6, down / 4.6, flat_, old, split);
+          tone *= mix(vec3(1.0), old, 0.62);
+          base = mix(base, mix(vec3(0.150, 0.136, 0.122), vec3(0.265, 0.240, 0.213), mottle) * tone, uReal);
+          normal = normalize(mix(normal, normalize(flat_ + 1.2 * lean + 1.7 * split), uReal));
+        }
         wet = smoothstep(0.40, 0.10, high + 0.3 * (mottle - 0.5));
         // Beds in the stone, and dirt gathered low down.
-        base *= 0.80 + 0.34 * noise3(vec3(vPlace.x * 0.8, vPlace.y * 6.5 + mottle * 3.0, vPlace.z * 0.8));
+        base *= mix(0.80, 0.90, uReal) + mix(0.34, 0.17, uReal) * noise3(vec3(vPlace.x * 0.8, vPlace.y * 6.5 + mottle * 3.0, vPlace.z * 0.8));
       } else {
         // Sun-bleached and scuffed, down to bare wood in places.
-        float scuff = fbm(vPlace * vec3(5.0, 9.0, 5.0) + 6.0);
+        float scuff = pictured ? 0.0 : fbm(vPlace * vec3(5.0, 9.0, 5.0) + 6.0);
         base *= 0.74 + 0.30 * mottle + 0.22 * grain;
         base = mix(base, vec3(dot(base, vec3(0.34))) * vec3(1.25, 1.08, 0.88) + 0.03, 0.28 * smoothstep(0.55, 0.66, scuff));
         wet = smoothstep(0.35, 0.05, high);
+        if (kind == ${KIND.bark} && uReal > 0.0) {
+          vec3 tone, lean;
+          wrap(uBarkTone, uBarkBump, vStill / 1.3, along / 1.3, down / 1.3, flat_, tone, lean);
+          base = mix(base, vColor * (0.85 + 0.25 * mottle) * tone, uReal);
+          normal = normalize(normal + 0.9 * lean * uReal);
+        }
       }
       base *= 1.0 - 0.5 * wet;
       vec3 view = normalize(vPlace - uLooker);
