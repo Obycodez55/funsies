@@ -53,6 +53,7 @@ export const ISLAND_GUIDE: Guide = {
     { skill: "around", text: IS_TOUCH ? "There is a waterfall round the back. Hold your finger in it" : "There is a waterfall round the back. Press R, then hold your hand in it" },
     { skill: "zoom", text: IS_TOUCH ? "Spread two fingers to come closer" : "Scroll to come closer" },
     { skill: "day", text: "Drag across the sky to change the time of day" },
+    { skill: "dive", text: "Something is moving in the deep water. Touch it" },
     { skill: "leave", text: IS_TOUCH ? "Pinch all the way out to climb back to space" : "Scroll all the way out to climb back to space" },
   ],
   keys: IS_TOUCH
@@ -64,6 +65,7 @@ export const ISLAND_GUIDE: Guide = {
         ["Touch the water", "Stir it. It glows at night"],
         ["Tap anything", "Birds, palms, crabs, the fire, the basket"],
         ["Drag the canoe", "Push it about"],
+        ["Tap the jellyfish in the deep water", "Go under the sea"],
         ["Pinch all the way out", "Back to space"],
       ]
     : [
@@ -80,8 +82,52 @@ export const ISLAND_GUIDE: Guide = {
         ["F  J", "The fire, the jetty lamp"],
         ["D  S  R", "Dolphins, a shooting star, the falls"],
         ["O  G", "Open the basket, rattle the game"],
+        ["Click the jellyfish in the deep water, or  Enter", "Go under the sea"],
         ["0", "Back to where you began"],
         ["Scroll all the way out, or  Esc", "Back to space"],
+        ["[  ]", "Depth strength"],
+        ["Your hands", "Pinch to touch or drag, both to come closer or go back"],
+      ],
+};
+
+export const SEA_GUIDE: Guide = {
+  name: "sea-",
+  hints: [
+    { skill: "touch", text: "Touch a jellyfish" },
+    { skill: "meet", text: "Someone in the rocks is watching. Lean in, slowly" },
+    { skill: "still", text: "Keep very still, and the little ones come to look at you" },
+    { skill: "day", text: "Drag across the bright surface to bring the night, and watch the deep" },
+    { skill: "around", text: IS_TOUCH ? "Drag the water to go round the jellyfish" : "Drag the water, or use the arrow keys, to go round the jellyfish" },
+    { skill: "zoom", text: IS_TOUCH ? "Spread two fingers to come closer" : "Scroll to come closer" },
+    { skill: "leave", text: IS_TOUCH ? "Pinch all the way out to come up for air" : "Scroll all the way out to come up for air" },
+  ],
+  keys: IS_TOUCH
+    ? [
+        ["Your head", "Look around"],
+        ["Tap a jellyfish", "It lights up, and so do the rest"],
+        ["Lean in slowly", "The octopus comes to meet you"],
+        ["Hold the octopus and move", "It follows your finger"],
+        ["Keep still", "Little fish come to look at you"],
+        ["Drag the water", "Go round the jellyfish"],
+        ["Drag across the surface", "Change the time of day"],
+        ["Two fingers", "Closer or further"],
+        ["Pinch all the way out", "Back up to the island"],
+      ]
+    : [
+        ["Your head", "Look around"],
+        ["Click a jellyfish, or  W", "It lights up, and so do the rest"],
+        ["Lean in slowly, or point at it and scroll", "The octopus comes to meet you"],
+        ["Hold the octopus and move, or  O", "It reaches for your hand"],
+        ["Keep still", "Little fish come to look at you"],
+        ["Hold out your hand or the mouse", "The jellyfish drift towards it"],
+        ["D", "Call the whale"],
+        ["Move your hand or the mouse", "Stir the water"],
+        ["Drag the water, or  ←  →   ↑  ↓", "Go round the jellyfish"],
+        ["Scroll, or  +  −", "Closer or further"],
+        ["Drag across the surface, or  ,  .", "Change the time of day"],
+        ["T", "The next of the day's best moments"],
+        ["0", "Back to where you began"],
+        ["Scroll all the way out, or  Esc", "Back up to the island"],
         ["[  ]", "Depth strength"],
         ["Your hands", "Pinch to touch or drag, both to come closer or go back"],
       ],

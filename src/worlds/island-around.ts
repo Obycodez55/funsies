@@ -77,6 +77,14 @@ export const createAround = () => {
       // The short way back.
       wanted.turn = Math.round(now.turn / (Math.PI * 2)) * Math.PI * 2;
     },
+    /** Remembers where you are looking from. Call what it gives you to go back there. */
+    keep(): () => void {
+      const { focus, turn, lift, zoom } = { ...wanted, focus: wanted.focus.clone() };
+      return () => {
+        wanted.focus.copy(focus);
+        Object.assign(wanted, { turn, lift, zoom });
+      };
+    },
     /** At once, while nobody is looking. */
     reset(): void {
       for (const at of [now, wanted]) {

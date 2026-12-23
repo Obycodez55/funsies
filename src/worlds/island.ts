@@ -21,6 +21,7 @@ import { ARRIVE_AT, CLOUD_HOUR, createHours, LINGER_AT } from "./island-hours";
 import { createMooring, HALF_LONG } from "./island-canoe";
 import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_TURN, land, LANTERN_AT } from "./island-land";
 import { createFireflies, createGulls } from "./island-life";
+import { createLure } from "./island-lure";
 import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
 import { createSpray, type Spray } from "./island-spray";
 import { createStir, type Stir } from "./island-stir";
@@ -60,6 +61,13 @@ const DOLPHINS_DEEP = -1.0;
 /** The hour you last chose, so it is still that time when you come back. */
 let chosen: number | null = ASKED_HOUR === null ? null : Number(ASKED_HOUR) || 0;
 
+/** Off the end of the jetty, where the sand drops away. */
+const DIVE_AT = new Vector3(11.5, SEA_Y, -5);
+const DEEP_ENOUGH = -1.2;
+/** Left alone, the evening goes on to this hour while you are under the sea, in about this long. */
+const DEEP_DUSK = 19.5;
+const DUSK_SECONDS = 150;
+
 const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
 
 /** What a press takes hold of: something, the island itself, or the sky with its time of day. */
@@ -69,7 +77,28 @@ export interface IslandWorld extends SceneModule {
   root: Object3D;
   /** Part-way down to it, 0 to 1. */
   arrive(way: number, shake: { x: number; y: number }): void;
+  /** Lowered into the water by so many centimetres of the screen, 0 for not at all, and how muffled it sounds. */
+  sink(by: number, muffled: number): void;
   sleep(asleep: boolean): void;
+  /** You are under the sea: draw nothing up here, but keep the time, and your place. */
+  under(on: boolean): void;
+  /** The hour just now. */
+  readonly hour: number;
+  readonly waves: Texture | null;
+  /** Where the water meets the glass before you sink at all, in centimetres up from the middle of the screen. */
+  waterline(): number;
+  /** The water at that point on the screen, or the nearest place deep enough to go into. */
+  waterAt(x: number, y: number): Vector3 | null;
+  /** Goes down to the water there, or off the jetty. Call what it gives you to go back to where you were. */
+  leanOver(at: Vector3 | null): () => void;
+  /** Lights the glow in the water by the jetty, once there is something down there. */
+  lure(on: boolean): void;
+  /** Where the jellyfish at that point on the screen is, if there is one: the way down. */
+  lureAt(x: number, y: number): Vector3 | null;
+  /** They gather round a hand over the water. */
+  tempt(at: { x: number; y: number } | null): void;
+  /** Whether any of them can be seen from here. */
+  readonly luring: boolean;
   /** Move the time on or back, by so many hours. */
   turn(hours: number): void;
   /** To the next of the day's best moments, or the one before. */
@@ -302,6 +331,8 @@ export const createIslandWorld = (): IslandWorld => {
     const x = t < 1.5 ? lerp(0.95, 0.36, smooth(0, 1.4, t)) : lerp(0.36, -1.05, smooth(3.0, 4.6, t));
     someone.value.set(x + 0.012 * Math.sin(visited * 2.1), smooth(1.2, 1.7, t) * (1 - smooth(2.7, 3.2, t)), visited > VISIT_SECONDS ? 0 : 1);
   };
+  let waves: Texture | null = null;
+  const lure = createLure();
   let frame = 0;
   let shadedAt = -1;
 
@@ -321,7 +352,7 @@ export const createIslandWorld = (): IslandWorld => {
     shade = depthOnly(shadowSize);
     blank = depthOnly(1);
     shadow.value = shade.depthTexture;
-    const waves = await makeWaves(breathe);
+    waves = await makeWaves(breathe);
     const landMap = await makeLandMap(breathe);
     textures.push(waves, landMap);
     stir = createStir(landMap, context.software);
@@ -330,7 +361,7 @@ export const createIslandWorld = (): IslandWorld => {
     const uniforms = {
       ...shared, ...screenUniforms(rig, context.camera), uScreen: screen,
       uWaves: { value: waves }, uLand: { value: landMap }, uMirror: { value: mirror.texture },
-      ...stir.uniforms,
+      ...stir.uniforms, ...lure.uniforms,
     };
     const add = (mesh: Mesh | Points, to: Object3D): void => {
       geometries.push(mesh.geometry);
@@ -489,6 +520,18 @@ export const createIslandWorld = (): IslandWorld => {
 
   let way = 0;
   let shake = { x: 0, y: 0 };
+  let sunk = 0;
+  let muffled = 0;
+  let beneath = false;
+  const up = new Vector3();
+  let [lookedAt, lureSeen] = [-Infinity, false];
+  /** Which of the jellyfish is there, with nothing in the way. */
+  const lured = (x: number, y: number): number => {
+    if (!ctx || !lure.on) return -1;
+    const { hit, place } = picker.look(x, y, ctx.camera);
+    if (place !== "sea" || (hit && hit.thing !== "water")) return -1;
+    return lure.find({ from: rig.eye, toward: picker.way(x, y, ctx.camera) });
+  };
   return {
     root: rig.root,
 
@@ -508,28 +551,94 @@ export const createIslandWorld = (): IslandWorld => {
       way = to;
       shake = by;
     },
+    sink(by, dull) {
+      sunk = by;
+      muffled = dull;
+    },
+    under(on) {
+      beneath = on;
+      rig.root.visible = !on;
+      voice?.rest(on);
+      if (on) held = null;
+    },
+    get hour() {
+      return hour;
+    },
+    get waves() {
+      return waves;
+    },
+    waterline() {
+      if (!ctx) return 0;
+      // Before any sinking: that is only a shift, so take it off again.
+      up.set(0, 1, 0).transformDirection(rig.world.matrixWorld);
+      spotted.set(rig.eye.x, SEA_Y, rig.eye.z).applyMatrix4(rig.world.matrixWorld);
+      return spotted.dot(up) / up.y - sunk;
+    },
+    waterAt(x, y) {
+      if (!ctx) return null;
+      const { hit, place, at } = picker.look(x, y, ctx.camera);
+      if (place !== "sea" || !at || (hit && hit.thing !== "water")) return null;
+      // Too shallow to go under right there: off the jetty, then.
+      return land(at.x, at.z) < DEEP_ENOUGH ? at.clone() : DIVE_AT.clone();
+    },
+    leanOver(at) {
+      const back = around.keep();
+      around.visit(at ?? DIVE_AT.clone(), around.seen.turn, 0.10, Math.max(at ? around.zoom : 0, 2.4));
+      return back;
+    },
+    lure(on) {
+      lure.on = on;
+    },
+    lureAt(x, y) {
+      const which = lured(x, y);
+      return which < 0 ? null : lure.at[which]!.clone();
+    },
+    tempt(to) {
+      if (!ctx || !to || !lure.on) return lure.tempt(null);
+      const { hit, place, at } = picker.look(to.x, to.y, ctx.camera);
+      lure.tempt(place === "sea" && at && (!hit || hit.thing === "water") ? at : null);
+    },
+    get luring() {
+      if (!ctx || !lure.on || lure.uniforms.uLure.value < 0.6 || !rig.root.visible) return false;
+      // Asked every frame, but it hardly changes.
+      if (Math.abs(clock.value - lookedAt) < 0.5) return lureSeen;
+      lookedAt = clock.value;
+      const { camera } = ctx;
+      return lureSeen = lure.at.some((spot) => {
+        const seen = spotted.copy(spot).applyMatrix4(rig.world.matrixWorld).project(camera);
+        return Math.abs(seen.x) < 0.92 && Math.abs(seen.y) < 0.92 && seen.z < 1 && lured(seen.x, seen.y) >= 0;
+      });
+    },
     update(dt) {
       clock.value += dt;
+      lure.update(dt, clock.value, rig.eye);
       photos.tick(dt, way > 0 && rig.root.visible);
       models?.tick(dt, way > 0 && rig.root.visible);
       glow.value = blink(clock.value);
       if (way === 1 && chosen === null) {
         stayed += dt;
-        wanted = lerp(ARRIVE_AT, LINGER_AT, clamp(stayed / SINK_SECONDS, 0, 1));
+        // Down in the sea the evening goes on, so that you are there when they rise.
+        wanted = beneath ? Math.min(wanted + (dt * (DEEP_DUSK - LINGER_AT)) / DUSK_SECONDS, DEEP_DUSK) : Math.max(wanted, lerp(ARRIVE_AT, LINGER_AT, clamp(stayed / SINK_SECONDS, 0, 1)));
       }
       hour += (wanted - hour) * (1 - Math.exp(-dt / FOLLOW_TAU));
       // Up by the clouds it is always dusk; the hour turns as you fall.
       const dusk = CLOUD_HOUR + 24 * Math.round((hour - CLOUD_HOUR) / 24);
       hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)));
       dial.set(wanted);
-      dial.show(way === 1 && rig.root.visible);
+      dial.show(way === 1 && (rig.root.visible || beneath));
       flare.value = smooth(0.52, 0.60, way) * (1 - smooth(0.72, 0.90, way));
       if (!ctx) return;
       answer(dt);
       mooring.update(dt, clock.value);
       if (mooring.tug > 0) voice?.playing?.creak(sideOf(canoe.position.x, canoe.position.z), mooring.tug);
       around.update(dt);
+      rig.root.position.y = 0;
       rig.place(way, ctx.camera, shake, around.seen);
+      if (sunk > 0) {
+        rig.root.position.y = sunk;
+        rig.root.updateMatrixWorld(true);
+        rig.eye.copy(ctx.camera.position).applyMatrix4(rig.inverse.copy(rig.world.matrixWorld).invert());
+      }
       if (!rig.root.visible) return;
       forward.set(0, 0, -1).transformDirection(rig.inverse);
       const fallsNear = smooth(-108, -48, -FALLS_FOOT.distanceTo(rig.eye));
@@ -550,7 +659,7 @@ export const createIslandWorld = (): IslandWorld => {
       stirring *= Math.exp(-dt / 0.12);
       const { x: headX, z: headZ } = ctx.camera.position;
       voice?.playing?.update(dt, {
-        near: smooth(0.7, 1, way),
+        near: smooth(0.7, 1, way) * (1 - muffled),
         hour: ((hour % 24) + 24) % 24,
         lean: 1 - smooth(38, 61, headZ),
         side: clamp(headX / 14, -1, 1),
@@ -582,6 +691,8 @@ export const createIslandWorld = (): IslandWorld => {
       voice?.rest(asleep);
       if (asleep) held = null;
       if (!asleep) return;
+      beneath = false;
+      sunk = muffled = 0;
       around.reset();
       dial.show(false);
       ctx?.setBloom(spaceBloomProfile);
@@ -638,7 +749,9 @@ export const createIslandWorld = (): IslandWorld => {
       held = { thing, at: { x, y }, x: at.x, z: at.z, along };
       if (thing === "water") {
         splash(at.x, at.z);
-        if (at.distanceTo(rig.eye) > DOLPHINS_FROM && land(at.x, at.z) < DOLPHINS_DEEP) leap(at);
+        const which = lured(x, y);
+        if (which >= 0) lure.flash(which);
+        else if (at.distanceTo(rig.eye) > DOLPHINS_FROM && land(at.x, at.z) < DOLPHINS_DEEP) leap(at);
       }
       else if (thing === "window") knock();
       // A touch alone sets it rocking, away from you.
@@ -724,6 +837,7 @@ export const createIslandWorld = (): IslandWorld => {
       const eye = DEFAULT_HEAD_Z_CM / fit;
       view = { half: screenCm.width / 2 / fit, near: eye + (SEA_Y * eye) / (screenCm.height / 2 / fit) };
       stir?.fit(view.half, view.near);
+      lure.fit(eye, view.near);
       rig.fit(fit);
     },
     dispose() {

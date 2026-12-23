@@ -1,4 +1,4 @@
-import type { Object3D, PerspectiveCamera, Scene, WebGLRenderer } from "three";
+import type { Object3D, PerspectiveCamera, Scene, ShaderMaterial, WebGLRenderer } from "three";
 import type { Audio } from "../core/audio";
 
 export type TrackerStatus =
@@ -60,7 +60,7 @@ export interface FrameState {
   commands?: Command[];
 }
 
-export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave" | "day" | "touch" | "around";
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave" | "day" | "touch" | "around" | "dive" | "meet" | "still";
 
 /** A place's own tips and list of controls. */
 export interface Guide {
@@ -105,6 +105,8 @@ export interface AppContext {
   setBloom(profile: BloomProfile | null): void;
   /** null restores the default (space) grade. */
   setGrade(profile: GradeProfile | null): void;
+  /** Lays something over the finished scene, before the glow: it gets the picture as `tScene`. null takes it off. */
+  setLens(material: ShaderMaterial | null): void;
   /** Get something ready to draw ahead of time, so it doesn't hold up the frame it first shows in. */
   warm(object: Object3D): Promise<void>;
   audio: Audio;

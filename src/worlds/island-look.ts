@@ -273,7 +273,9 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
   fragmentShader: /* glsl */ `
     uniform vec3 uEye;
     uniform vec2 uScreen;
-    uniform float uTime, uGlow, uStirred, uBlaze, uLantern;
+    uniform float uTime, uGlow, uStirred, uBlaze, uLantern, uLure;
+    uniform vec4 uBells[4];
+    uniform vec3 uBellsAt;
     uniform vec4 uPoolAt;
     uniform sampler2D uWaves, uLand, uMirror, uPool;
     varying vec3 vRay;
@@ -284,6 +286,40 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
     ${LAMPS}
     ${SHADOWS}
     const float SEA = ${SEA};
+
+    /** Jellyfish just under the water, beating: pale by day, alight at night. Drawn the way they face you, and bent by the waves. */
+    vec3 bells(vec3 color, vec2 p, vec3 dir, vec2 slope, vec3 day) {
+      float night = smoothstep(0.30, 0.95, uLamp);
+      vec2 ahead = normalize(dir.xz), across = vec2(-ahead.y, ahead.x);
+      for (int i = 0; i < 4; i++) {
+        vec4 bell = uBells[i];
+        vec2 off = p - bell.xy;
+        float k = float(i), beat = 0.5 + 0.5 * sin(uTime * (1.7 + 0.2 * k) + k * 2.0);
+        vec2 s = vec2(dot(off, across), dot(off, ahead) * -dir.y) / bell.z + slope * vec2(0.55, 0.30);
+        if (abs(s.x) > 2.4 || abs(s.y) > 2.6) continue;
+        s.y -= 0.15 + 0.10 * beat;
+        vec2 q = vec2(s.x * (1.0 + 0.16 * beat), s.y * (1.25 - 0.18 * beat));
+        float r = length(q), edge = -0.10 + 0.05 * cos(q.x * 15.0);
+        float dome = smoothstep(1.0, 0.93, r) * smoothstep(edge - 0.05, edge + 0.04, q.y);
+        float side = clamp(q.x / sqrt(max(1.0 - q.y * q.y, 0.05)), -1.0, 1.0);
+        float ribs = pow(0.5 + 0.5 * cos(asin(side) * 9.0), 6.0);
+        float skin = dome * (0.22 + 0.60 * r * r * r * r + 0.50 * ribs * smoothstep(0.05, 0.5, r));
+        // What trails below it.
+        float down = max(edge - q.y, 0.0), sway = 0.13 * down * sin(down * 4.2 - uTime * 1.9 + k * 2.0);
+        float x = (s.x + sway) * (1.0 + 0.22 * down);
+        float hang = step(q.y, edge) * smoothstep(0.86, 0.72, abs(x)) * exp(-down * 1.15) * smoothstep(2.1, 1.3, down);
+        float frill = exp(-x * x * 16.0) * (0.55 + 0.45 * sin(down * 17.0 + x * 9.0 - uTime * 2.0));
+        float trail = hang * (0.62 * pow(abs(cos(x * 10.5)), 14.0) + 0.75 * frill);
+        float body = skin + trail;
+        float halo = exp(-dot(s, s) * 1.1);
+        vec3 own = i == 0 ? vec3(1.0, 0.40, 0.16) : i == 1 ? vec3(0.10, 0.72, 1.0) : i == 2 ? vec3(0.95, 0.22, 0.75) : vec3(0.52, 0.30, 1.0);
+        vec3 pale = day * mix(vec3(0.80), own, 0.55) * 0.72;
+        float light = uLure * bell.w;
+        color = mix(color, pale, (1.0 - night) * clamp(light * (body * 0.95 + halo * 0.10), 0.0, 0.85));
+        color += night * light * own * (body * (0.42 + 0.26 * beat) + halo * (0.05 + 0.05 * beat));
+      }
+      return color;
+    }
 
     vec2 waves(vec2 p, float size, float turn, vec2 drift) {
       float c = cos(turn), s = sin(turn);
@@ -365,6 +401,7 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
         water += vec3(0.05, 0.16, 0.13) * uLantern * uLamp / (1.0 + close * 0.35);
         vec3 below = mix(water, sand, exp(-depth * vec3(1.55, 0.62, 0.70)));
         color = below * (1.0 - shine) + mirrored * shine;
+        if (uLure > 0.0 && distance(p.xz, uBellsAt.xy) < uBellsAt.z * 3.0) color = mix(color, bells(color, p.xz, dir, slope, fall), smoothstep(0.02, 0.22, depth));
         // A ripple's near side looks down into the water and its far side up to the sky; its sunny side is the brighter.
         float dark = smoothstep(0.30, 0.95, uLamp);
         float bank = dot(ripple, normalize(uKeyDir.xz + vec2(1e-4)) * 0.6 + normalize(dir.xz) * 0.8);

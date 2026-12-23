@@ -1,3 +1,4 @@
+import type { Vector3 } from "three";
 import { createWindEngine } from "../core/wind-sound";
 import type { Voice } from "../core/audio";
 import { clamp, smooth } from "../shared/math";
@@ -5,9 +6,10 @@ import type { AppContext, FrameState, SceneModule, Skill } from "../shared/types
 import { createArrival } from "./arrival";
 import { createClouds } from "./clouds";
 import { COVERED_AT, createRig } from "./fall-path";
-import { createGestures } from "./gestures";
+import { createGestures, type Gestures } from "./gestures";
 import { createHandCursors } from "./hand-cursors";
-import { ISLAND_GUIDE, SPACE_GUIDE } from "./guides";
+import { createDive, type Dive } from "./dive";
+import { ISLAND_GUIDE, SEA_GUIDE, SPACE_GUIDE } from "./guides";
 import { createIslandWorld, type Grip } from "./island";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
@@ -36,6 +38,9 @@ const KEY_TURN = 0.17;
 const KEY_AGAIN = 0.05;
 /** Pinching back out to where you began goes this much further before it starts to count as leaving. */
 const REST_BEFORE_LEAVING = 0.35;
+/** As close as you can come to the water; and how much further two hands go before that starts to count. */
+const CLOSE_ENOUGH = 5.99;
+const REST_BEFORE_DIVING = 0.2;
 /** A press has to move this far first, so a tap or a trembling hand changes nothing. */
 const DRAG_SLACK = 0.035;
 /** Scrolling has stopped once it has been still for this long. */
@@ -60,6 +65,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let clouds: ReturnType<typeof createClouds> | null = null;
   let wind: Voice<ReturnType<typeof createWindEngine>> | null = null;
   let island: ReturnType<typeof createIslandWorld> | null = null;
+  /** The way on from the island, into the sea. */
+  let dive: Dive | null = null;
   const passage = createPassage(FALL_SECONDS, COVERED_AT);
   const gestures = createGestures();
   const pull = createPush(PULL_NEEDED);
@@ -84,6 +91,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   /** Two hands on the island: how close you were when they closed, and what was between them. */
   let spread: { zoom: number; at: { x: number; y: number }; moved: number } | null = null;
   let wasHolding = false;
+  /** The jellyfish under the hand when it pressed. Let go of it without moving and you go down to it. */
+  let lured: Vector3 | null = null;
   /** When a press last took hold: the click it ends in is not another one. */
   let pressedAt = -Infinity;
   const pointers = createHandCursors();
@@ -116,14 +125,26 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     preparing = false;
     if (!ctx) return next.dispose();
     island = next;
+    dive = createDive(ctx, next, pointers);
+    dive.resize(size);
     ready = true;
   };
 
+  const holdingNow = ({ holding, hand }: Gestures): boolean => holding && hand !== null;
   let carried = false;
   let scrolledAt = -Infinity;
   /** Zooming while on the way, or while below: which way you want to go. */
-  const steer = (dt: number, { commands = [], hands = [], pointer = false }: FrameState): void => {
-    const { zoom, middle, hand, holding, hands: seen, active } = gestures.update(dt, hands, window.innerWidth / window.innerHeight, "hold");
+  const steer = (dt: number, state: FrameState): void => {
+    const { commands = [], hands = [], pointer = false } = state;
+    const meant = gestures.update(dt, hands, window.innerWidth / window.innerHeight, "hold");
+    if (dive?.active) {
+      if (grip) island?.release(false);
+      grip = null;
+      wasHolding = holdingNow(meant);
+      pull.reset();
+      return dive.steer(dt, state, meant);
+    }
+    const { zoom, middle, hand, holding, hands: seen, active } = meant;
     const travelling = passage.way > 0 && passage.way < 1;
     let out = false;
     const settled = below && passage.way === 1 && !passage.travelling;
@@ -131,17 +152,23 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     if (grips && !wasHolding) {
       pressedAt = clock.value;
       const { thing = null } = island?.over(hand.x, hand.y) ?? {};
+      lured = island?.lureAt(hand.x, hand.y) ?? null;
       grip = island?.press(hand.x, hand.y) ?? null;
       touched ||= thing !== null;
     } else if (!grips && grip) {
-      island?.release(!moved && settled && zoom === null);
+      const still = !moved && settled && zoom === null;
+      island?.release(still);
       grip = null;
+      if (still && lured) dive?.start(lured);
+      lured = null;
     }
     wasHolding = grips;
     const over = settled && hand && !grip ? island?.over(hand.x, hand.y) ?? null : null;
-    pointers.show(settled && !pointer ? seen : [], active, grip === "thing" || !!over?.thing);
+    island?.tempt(settled && hand && zoom === null ? hand : null);
+    const lit = over?.place === "sea" && hand !== null && !!island?.lureAt(hand.x, hand.y);
+    pointers.show(settled && !pointer ? seen : [], active, grip === "thing" || lit || !!over?.thing);
     if (ctx) {
-      const cursor = grip ? (grip === "sky" ? "ew-resize" : "grabbing") : over?.thing ? "pointer" : over?.place === "sky" ? "ew-resize" : "grab";
+      const cursor = grip ? (grip === "sky" ? "ew-resize" : "grabbing") : over?.thing || lit ? "pointer" : over?.place === "sky" ? "ew-resize" : "grab";
       ctx.renderer.domElement.style.cursor = settled && pointer ? cursor : "";
     }
     if (!grips) {
@@ -167,6 +194,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     for (const command of commands) {
       if (command.type === "back") out = true;
       else if (command.type === "enter" && travelling) passage.go(1);
+      else if (command.type === "enter" && settled) dive?.start(null);
       else if (command.type === "hop" && settled) {
         const step = command.again ? KEY_AGAIN : KEY_TURN;
         island?.swing(command.x * step, command.y * step * 0.6);
@@ -186,10 +214,12 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         // Too quick a click to have been seen as a press.
         if (clock.value - pressedAt < CLICK_SECONDS || !island) continue;
         touched ||= island.over(command.x, command.y).thing !== null;
+        const to = island.lureAt(command.x, command.y);
         island.press(command.x, command.y);
         island.release(true);
+        if (to) dive?.start(to);
       }
-      // The next ways in start here: "enter", or zooming on once you are as close as you can come, while `over.thing` is the window or the water.
+      // The next way in starts here too: zooming on once you are as close as you can come, while `over.thing` is the window.
       else if (command.type === "zoom") {
         const by = -Math.log(command.by);
         // The scroll that brought you down ends when you arrive. Pause, and the next one brings you closer.
@@ -198,11 +228,15 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         if (travelling) turnPull = Math.max(turnPull, 0) + by;
         else if (carried) continue;
         else if (settled && island && !sideways) {
-          if (by < 0 || island.zoom > 1.001) {
+          const at = command.at ?? { x: 0, y: -0.3 };
+          if (by < 0 && island.zoom >= CLOSE_ENOUGH && island.waterAt(at.x, at.y)) dive?.press(-by, at);
+          else if (by < 0 || island.zoom > 1.001) {
             island.comeCloser(island.zoom * command.by, by < 0 ? command.at : undefined);
             zoomed = true;
             // One long scroll out stops here. The next one can take you home.
             if (by > 0) pull.nudge(0);
+            // Nor does one long scroll in take you under.
+            else dive?.press(0, at);
           } else pull.nudge(by);
         }
       }
@@ -221,6 +255,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
           island.swing((-middle.stepX / 2) * TURN_ACROSS, (-middle.stepY / 2) * LIFT_ACROSS);
           wentRound = true;
         }
+        const past = Math.log(close / CLOSE_ENOUGH) - (spread.zoom < CLOSE_ENOUGH * 0.95 ? REST_BEFORE_DIVING : 0);
+        if (past > 0 && island.waterAt(middle.x, middle.y)) dive?.press(past, middle, true);
         const beyond = -Math.log(close) - (spread.zoom > 1.05 ? REST_BEFORE_LEAVING : 0);
         if (beyond > 0) pull.hold(beyond);
       }
@@ -271,6 +307,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     onArrived();
   };
   let fadeIn = 0;
+  let divedWith: Skill[] = [];
+  let wasUnder = false;
 
   const swap = (toBelow: boolean): void => {
     below = toBelow;
@@ -298,18 +336,20 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     },
 
     get guide() {
-      return below ? ISLAND_GUIDE : SPACE_GUIDE;
+      return dive?.below ? SEA_GUIDE : below ? ISLAND_GUIDE : SPACE_GUIDE;
     },
 
     get moving() {
-      return passage.travelling || arrival?.going === true || (below && island?.moving === true);
+      return passage.travelling || arrival?.going === true || (below && (dive?.below ? dive.moving : island?.moving === true || dive?.moving === true));
     },
     get offers() {
-      return below || passage.travelling ? null : space.offers ?? null;
+      if (passage.travelling) return null;
+      if (below) return !dive?.active && island?.luring ? "dive" : null;
+      return space.offers ?? null;
     },
 
     get quiet() {
-      return passage.travelling || arrival !== null;
+      return passage.travelling || dive?.travelling === true || arrival !== null;
     },
 
     update(dt, state): Skill[] | void {
@@ -352,7 +392,12 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       const lifted = seen === 1 ? 1 - 0.05 * strain : seen;
       if (below) {
         island!.arrive(lifted, shake);
+        const learned = dive?.update(dt, way === 1 && !passage.travelling && !dive.active) ?? [];
         island!.update(dt, watching);
+        dive?.draw(dt);
+        divedWith.push(...learned);
+        if (dive?.below && !wasUnder) divedWith.push("dive");
+        wasUnder = dive?.below === true;
       } else {
         space.depart(seen);
         space.update(dt, watching);
@@ -376,7 +421,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         muffle: Math.exp(-Math.pow((seen - COVERED_AT) / 0.1, 2)) * 0.85,
       });
 
-      const done: Skill[] = left ? ["leave"] : [];
+      const done: Skill[] = [...divedWith, ...(left ? ["leave" as const] : [])];
+      divedWith = [];
       if (turnedDay) done.push("day");
       if (touched) done.push("touch");
       if (wentRound) done.push("around");
@@ -385,6 +431,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       if (way > 0 || passage.travelling) return done;
       space.depart(0);
       // Home again: let the island go, and make a fresh one once things are calm.
+      dive?.dispose();
+      dive = null;
       island?.dispose();
       island = null;
       ready = false;
@@ -398,6 +446,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       rig.fit(Math.max(screen.width, screen.height * 0.6) / 30);
       space.resize(to);
       island?.resize(to);
+      dive?.resize(to);
     },
 
     dispose() {
@@ -407,6 +456,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       pointers.dispose();
       passage.dispose();
       space.dispose();
+      dive?.dispose();
       island?.dispose();
       clouds?.dispose();
       wind?.dispose();

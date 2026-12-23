@@ -53,9 +53,11 @@ export const createHints = (parent: HTMLElement) => {
       if (blocked) return;
       rest -= dt;
       if (rest > 0 || quietFor < QUIET_SECONDS) return;
-      const next = here.hints.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook) && (h.skill !== "feed" || offers === "feed"))
+      // What is right here now goes first. The way down says so once, then waits its turn.
+      const first = (skill: Skill): boolean => skill === offers && (skill !== "dive" || !shown.get(skill));
+      const next = here.hints.filter((h) => shown.get(h.skill)! < MAX_SHOWINGS && (h.skill !== "look" || canLook) && ((h.skill !== "feed" && h.skill !== "dive") || offers === h.skill))
         // Anything not yet mentioned comes before repeating one.
-        .sort((a, b) => Number(b.skill === offers) - Number(a.skill === offers) || shown.get(a.skill)! - shown.get(b.skill)!)[0];
+        .sort((a, b) => Number(first(b.skill)) - Number(first(a.skill)) || shown.get(a.skill)! - shown.get(b.skill)!)[0];
       if (!next) return;
       current = next.skill;
       left = SHOW_SECONDS;

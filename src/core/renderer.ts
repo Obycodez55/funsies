@@ -174,12 +174,34 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   finish.uniforms.tBloom!.value = bloom.texture;
   const finishQuad = new FullScreenQuad(finish);
 
+  /** Something laid over the scene for a while, such as water on the glass, and what it is drawn into. */
+  let lens: ShaderMaterial | null = null;
+  let lensTarget: WebGLRenderTarget | null = null;
+  const lensQuad = new FullScreenQuad();
+  const setLens: AppContext["setLens"] = (material) => {
+    lens = material;
+    if (material) return;
+    lensTarget?.dispose();
+    lensTarget = null;
+  };
+
   const draw = (): void => {
     const glowing = bloomOn && SAVINGS[saving]!.bloom;
     finish.uniforms.uBloom!.value = glowing ? 1 : 0;
     renderer.setRenderTarget(sceneTarget);
     renderer.render(scene, camera);
-    if (glowing) bloom.render(renderer, sceneTarget.texture);
+    let picture = sceneTarget;
+    if (lens) {
+      lensTarget ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
+      if (lensTarget.width !== sceneTarget.width || lensTarget.height !== sceneTarget.height) lensTarget.setSize(sceneTarget.width, sceneTarget.height);
+      lens.uniforms.tScene!.value = sceneTarget.texture;
+      lensQuad.material = lens;
+      renderer.setRenderTarget(lensTarget);
+      lensQuad.render(renderer);
+      picture = lensTarget;
+    }
+    finish.uniforms.tScene!.value = picture.texture;
+    if (glowing) bloom.render(renderer, picture.texture);
     renderer.setRenderTarget(null);
     finishQuad.render(renderer);
   };
@@ -439,7 +461,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   return {
-    ctx: { scene, camera, renderer, software, setBloom, setGrade, warm },
+    ctx: { scene, camera, renderer, software, setBloom, setGrade, setLens, warm },
     software,
     async prepare(world) {
       prepared = false;
@@ -490,6 +512,8 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       window.removeEventListener("resize", handleResize);
       document.removeEventListener("visibilitychange", handleVisibility);
       sceneTarget.dispose();
+      setLens(null);
+      lensQuad.dispose();
       bloom.dispose();
       finish.dispose();
       finishQuad.dispose();

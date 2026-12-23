@@ -181,10 +181,14 @@ canvas {
   left: 50%;
   z-index: 18;
   padding: 9px 18px;
-  border-radius: 999px;
+  border-radius: 20px;
   background: rgba(6, 11, 22, 0.6);
   font-size: 15px;
-  white-space: nowrap;
+  /* One line where it fits; on a phone a long one takes two. */
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  text-wrap: balance;
   color: #e8f0ff;
   opacity: 0;
   pointer-events: none;
