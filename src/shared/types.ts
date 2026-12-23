@@ -27,7 +27,7 @@ export interface HandPose {
 }
 
 /** What the keyboard can touch on the island. */
-export type Touchable = "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls";
+export type Touchable = "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board";
 
 /** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
 export type Command =

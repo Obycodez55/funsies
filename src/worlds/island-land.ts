@@ -22,6 +22,8 @@ export const WINDOW_SIZE = HOUSE.window;
 export const HOUSE_AT = LIGHT_AT.clone().sub(
   new Vector3(HOUSE.window.x, HOUSE.window.y, HOUSE.depth / 2 - 0.12).applyAxisAngle(new Vector3(0, 1, 0), HOUSE_TURN),
 );
+/** From the house's own space to the island's: its floor at 0, its front towards +z. */
+export const HOUSE_PLACE = new Matrix4().makeRotationY(HOUSE_TURN).setPosition(HOUSE_AT);
 const YARD = HOUSE_AT.y - SEA_Y - 0.3;
 const DOOR = new Vector3(1.25, 0, HOUSE.depth / 2 + 0.7).applyAxisAngle(new Vector3(0, 1, 0), HOUSE_TURN).add(HOUSE_AT);
 
@@ -429,7 +431,7 @@ const addRock = (solid: Solid, ball: BufferGeometry, x: number, z: number, size:
 
 const addHouse = (solid: Solid): void => {
   const { width, height, depth, window } = HOUSE;
-  const house = new Matrix4().makeRotationY(HOUSE_TURN).setPosition(HOUSE_AT);
+  const house = HOUSE_PLACE;
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, colour: number, turn = new Euler(), of: Kind = KIND.plain): void =>
     solid.add(new BoxGeometry(w, h, d), house.clone().multiply(put(x, y, z, turn)), colour, of);
   const [left, right] = [window.x - window.width / 2, window.x + window.width / 2];
@@ -516,15 +518,15 @@ const addJetty = (solid: Solid): void => {
 };
 
 /** The things of whoever lives here. */
-const addBelongings = (solid: Solid): void => {
+const addBelongings = (solid: Solid, standIns: Solid): void => {
   const random = (i: number): number => Math.abs(Math.sin(i * 57.3 + 1.7) * 9371.3) % 1;
-  const house = new Matrix4().makeRotationY(HOUSE_TURN).setPosition(HOUSE_AT);
+  const house = HOUSE_PLACE;
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, colour: number, turn = new Euler()): void =>
     solid.add(new BoxGeometry(w, h, d), house.clone().multiply(put(x, y, z, turn)), colour, KIND.plain);
-  const tube = (from: Vector3, to: Vector3, wide: number, colour: number, sides = 6): void => {
+  const tube = (from: Vector3, to: Vector3, wide: number, colour: number, sides = 6, into = solid): void => {
     const way = to.clone().sub(from);
     const turn = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), way.clone().normalize());
-    solid.add(new CylinderGeometry(wide, wide, way.length(), sides), new Matrix4().compose(from.clone().lerp(to, 0.5), turn, new Vector3(1, 1, 1)), colour, KIND.plain);
+    into.add(new CylinderGeometry(wide, wide, way.length(), sides), new Matrix4().compose(from.clone().lerp(to, 0.5), turn, new Vector3(1, 1, 1)), colour, KIND.plain);
   };
   const on = (x: number, z: number, above = 0): Vector3 => new Vector3(x, SEA_Y + land(x, z) + above, z);
 
@@ -562,10 +564,10 @@ const addBelongings = (solid: Solid): void => {
   solid.add(new CylinderGeometry(0.2, 0.62, 0.16, 20), house.clone().multiply(put(tank.x, 2.63, tank.z)), 0x2b444b, KIND.plain);
 
   // A bench under the window, a pot by the door, a paddle and a bicycle-wheel of rope on the wall.
-  box(1.5, 0.08, 0.42, -1.1, 0.48, 2.42, 0x7a6148);
-  for (const x of [-1.7, -0.5]) box(0.09, 0.48, 0.36, x, 0.24, 2.42, 0x5d4a3a);
+  box(1.5, 0.08, 0.42, -1.1, 0.18, 2.42, 0x7a6148);
+  for (const x of [-1.7, -0.5]) box(0.09, 0.48, 0.36, x, -0.08, 2.42, 0x5d4a3a);
   for (const [x, z, size] of [[2.25, 2.45, 0.24], [0.42, 2.35, 0.19]] as const) {
-    solid.add(new CylinderGeometry(size, size * 0.72, size * 1.7, 12), house.clone().multiply(put(x, size * 0.85, z)), 0xa14f32, KIND.plain);
+    solid.add(new CylinderGeometry(size, size * 0.72, size * 1.7, 12), house.clone().multiply(put(x, size * 0.85 - 0.3, z)), 0xa14f32, KIND.plain);
   }
   box(0.07, 2.1, 0.05, 2.42, 1.15, 2.06, 0x9a8260, new Euler(0, 0, 0.13));
   box(0.24, 0.62, 0.045, 2.30, 2.0, 2.07, 0x9a8260, new Euler(0, 0, 0.13));
@@ -598,15 +600,15 @@ const addBelongings = (solid: Solid): void => {
     const turn = i * 1.05 + 0.3;
     tube(on(FIRE_AT.x + Math.cos(turn) * 0.42, FIRE_AT.z + Math.sin(turn) * 0.42, 0.02), on(FIRE_AT.x - Math.cos(turn) * 0.08, FIRE_AT.z - Math.sin(turn) * 0.08, 0.62), 0.065, i % 2 ? 0x3a2c22 : 0x54402f);
   }
-  tube(on(FIRE_AT.x - 1.9, FIRE_AT.z - 0.7, 0.17), on(FIRE_AT.x - 1.2, FIRE_AT.z - 1.8, 0.19), 0.2, 0x7a6550, 9);
+  tube(on(FIRE_AT.x - 1.9, FIRE_AT.z - 0.7, 0.17), on(FIRE_AT.x - 1.2, FIRE_AT.z - 1.8, 0.19), 0.2, 0x7a6550, 9, standIns);
 
   // An old boat pulled up under the palms on the left, and what the tide left behind.
   const boat = buildCanoe();
   const beached = on(-15.6, -14.2, 0.32);
   const colours = boat.getAttribute("aColor");
   solid.add(boat, put(beached.x, beached.y, beached.z, new Euler(0.05, 0.62, 0.24), 0.82), (i) => [colours.getX(i) * 0.75 + 0.05, colours.getY(i) * 0.6 + 0.05, colours.getZ(i) * 0.55 + 0.04], KIND.plain);
-  tube(on(-9.8, -17.6, 0.1), on(-12.2, -18.3, 0.28), 0.14, 0x9c8e7c, 8);
-  tube(on(-11.0, -17.9, 0.2), on(-10.5, -18.5, 0.62), 0.06, 0x9c8e7c);
+  tube(on(-9.8, -17.6, 0.1), on(-12.2, -18.3, 0.28), 0.14, 0x9c8e7c, 8, standIns);
+  tube(on(-11.0, -17.9, 0.2), on(-10.5, -18.5, 0.62), 0.06, 0x9c8e7c, 6, standIns);
   for (let i = 0; i < 9; i++) {
     const at = on(-9 + 17 * random(i), -18.6 - 2.2 * random(i + 20), 0.08);
     solid.add(new IcosahedronGeometry(0.13 + 0.05 * random(i + 9), 2), put(at.x, at.y, at.z), i % 3 ? 0x6a4a2e : 0x7d8a3a, KIND.plain);
@@ -629,7 +631,7 @@ const addBelongings = (solid: Solid): void => {
 };
 
 /** The palms that stand where you look: foot, height, lean, fronds. */
-const PALMS: Array<[number, number, number, [number, number], number]> = [
+export const PALMS: Array<[number, number, number, [number, number], number]> = [
   [-16.8, -5.6, 13.6, [4.4, 3.4], 20],
   [-1.7, -28, 12.2, [2.4, 0.6], 19], [-3.6, -29.6, 9, [-2.2, 0.4], 17],
   [10.6, -25.8, 9.6, [3.2, 0.9], 17], [-11.6, -25, 6.6, [-2.4, 0.8], 15], [26, -60, 7.4, [-2.2, 0.5], 15],
@@ -640,37 +642,45 @@ const PALMS: Array<[number, number, number, [number, number], number]> = [
 /** The top of each: where the coconuts hang. */
 export const CROWNS = PALMS.map(([x, z, tall, [dx, dz]]) => new Vector3(x + dx, SEA_Y + land(x, z) - 0.15 + tall, z + dz));
 
-/** Built in pieces, with a pause between them, so nothing else on screen has to wait. */
-export const buildIsland = async (pause: () => Promise<void>, simple = false): Promise<BufferGeometry> => {
-  const solid = createSolid();
+type Rock = [x: number, z: number, size: number, sink?: number];
+const ROCKS: Rock[] = [
+  [-6.2, -31.4, 1.6, 0.75], [-8.8, -30.4, 1.4, 0.8], [-4.4, -31, 1.0, 0.7], [-9.4, -18.6, 1.3], [-11.4, -19.4, 1.7], [-7.4, -17.4, 0.7], [-13, -20, 1.2], [-6, -16.8, 0.4, 0.55],
+  [14.2, -21.5, 0.9], [15.4, -23.5, 1.2], [-12.6, -3.2, 0.9], [-11.4, -4.6, 0.55], [-13.8, -1.8, 0.6], [3.4, -16.6, 0.3, 0.62], [-1.8, -17.4, 0.4, 0.62],
+  [20.5, -33, 1.5], [22.4, -35, 1.0], [19.6, -30.4, 0.7], [6.5, -52, 1.8], [9, -50, 1.1], [31.5, -58, 1.0],
+  // Either side of the falls, and scattered along the far shore.
+  [-17.9, -61.0, 1.7, 0.6], [-9.0, -61.2, 1.5, 0.6], [-16.0, -60.7, 0.8, 0.45], [-10.9, -60.6, 0.6, 0.4], [-15.4, -62.6, 0.5, 0.35], [-19.4, -62.6, 0.8, 0.5], [-7.4, -62.4, 0.7, 0.5],
+  // The stream comes out between these.
+  [-14.7, -56.6, 0.85, 0.75], [-12.1, -56.5, 0.75, 0.75],
+  [-29.8, -57, 1.4], [-32, -54.6, 0.9], [-1.5, -60.6, 1.2], [1.2, -58.4, 0.8], [-30, -12.5, 1.2], [-29, -9.8, 0.7],
+];
+/** The ones you see best: real ones take their place once they come. */
+const SHOWN = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 21, 22, 23, 24]);
+export const BOULDERS = ROCKS.filter((_, i) => SHOWN.has(i));
+
+/**
+ * Built in pieces, with a pause between them, so nothing else on screen has to wait.
+ * `standIns` are the drawn things that make way for real ones.
+ */
+export const buildIsland = async (pause: () => Promise<void>, simple = false): Promise<{ ground: BufferGeometry; standIns: BufferGeometry }> => {
+  const [solid, standIns] = [createSolid(), createSolid()];
   await addGround(solid, pause, simple ? 1.6 : 1);
   await pause();
   addHouse(solid);
   await pause();
   addJetty(solid);
   await pause();
-  addBelongings(solid);
+  addBelongings(solid, standIns);
   await pause();
   for (const [i, [x, z, tall, lean, fronds]] of PALMS.entries()) {
     await addPalm(pause, solid, x, z, tall, lean, fronds, i * 1.7 + 0.4, undefined, !simple && i < 6);
     await pause();
   }
-  const rocks: Array<[number, number, number, number?]> = [
-    [-6.2, -31.4, 1.6, 0.75], [-8.8, -30.4, 1.4, 0.8], [-4.4, -31, 1.0, 0.7], [-9.4, -18.6, 1.3], [-11.4, -19.4, 1.7], [-7.4, -17.4, 0.7], [-13, -20, 1.2], [-6, -16.8, 0.4, 0.55],
-    [14.2, -21.5, 0.9], [15.4, -23.5, 1.2], [-12.6, -3.2, 0.9], [-11.4, -4.6, 0.55], [-13.8, -1.8, 0.6], [3.4, -16.6, 0.3, 0.62], [-1.8, -17.4, 0.4, 0.62],
-    [20.5, -33, 1.5], [22.4, -35, 1.0], [19.6, -30.4, 0.7], [6.5, -52, 1.8], [9, -50, 1.1], [31.5, -58, 1.0],
-    // Either side of the falls, and scattered along the far shore.
-    [-17.9, -61.0, 1.7, 0.6], [-9.0, -61.2, 1.5, 0.6], [-16.0, -60.7, 0.8, 0.45], [-10.9, -60.6, 0.6, 0.4], [-15.4, -62.6, 0.5, 0.35], [-19.4, -62.6, 0.8, 0.5], [-7.4, -62.4, 0.7, 0.5],
-    // The stream comes out between these.
-    [-14.7, -56.6, 0.85, 0.75], [-12.1, -56.5, 0.75, 0.75],
-    [-29.8, -57, 1.4], [-32, -54.6, 0.9], [-1.5, -60.6, 1.2], [1.2, -58.4, 0.8], [-30, -12.5, 1.2], [-29, -9.8, 0.7],
-  ];
   const pebble = roundStone(7);
   await pause();
   const boulder = roundStone(11);
   await pause();
-  for (const [i, [x, z, size, sink]] of rocks.entries()) {
-    addRock(solid, size < 0.75 ? pebble : boulder, x, z, size, i * 1.3 + 0.7, sink);
+  for (const [i, [x, z, size, sink]] of ROCKS.entries()) {
+    addRock(SHOWN.has(i) ? standIns : solid, size < 0.75 ? pebble : boulder, x, z, size, i * 1.3 + 0.7, sink);
     await pause();
   }
   for (const [x, z, wide, tall, seed] of [[-96, -250, 62, 25, 1.2], [66, -285, 40, 15.5, 3.4], [110, -230, 26, 14, 5.1], [-14, -330, 30, 11, 2.2],
@@ -679,7 +689,7 @@ export const buildIsland = async (pause: () => Promise<void>, simple = false): P
     addFarIsland(solid, x, z, wide, tall, seed);
     await pause();
   }
-  return solid.finish();
+  return { ground: solid.finish(), standIns: standIns.finish() };
 };
 
 /** A painted fishing canoe, its middle at the waterline. */

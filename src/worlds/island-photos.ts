@@ -16,7 +16,7 @@ const NAMES = ["Sand", "Damp", "Stone", "Cliff", "Bark"] as const;
 const MIDDLE = 0.22;
 const FADE_SECONDS = 1.2;
 /** Phones and small machines get pictures half as wide, a quarter of the memory. */
-const LIGHT_SET = IS_TOUCH || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+export const LIGHT_SET = IS_TOUCH || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
 
 export const PHOTOS = /* glsl */ `
   uniform float uReal;

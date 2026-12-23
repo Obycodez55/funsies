@@ -371,6 +371,24 @@ export const createIslandEngine = (context: BaseAudioContext, recordings?: Recor
       const now = context.currentTime;
       for (let i = 0; i < 8; i++) burst(now + i * 0.075 + 0.03 * Math.random(), "bandpass", 3000 + 2600 * Math.random(), 0.6, 0.12, 0.10 * strength * (1 - i / 9), side);
     },
+    /** Dry cane creaking as a lid comes off, and the small knock as it is put down. */
+    lid(side: number, strength = 1): void {
+      const now = context.currentTime;
+      for (let i = 0; i < 11; i++) burst(now + i * 0.03 + 0.02 * Math.random(), "bandpass", 1700 + 1500 * Math.random(), 5, 0.02, 0.20 * strength * (1 - i / 14), side);
+      note(now + 0.66, 330, 210, 0.07, 0.09 * strength, side, master, "triangle");
+      burst(now + 0.66, "bandpass", 900, 1.2, 0.06, 0.24 * strength, side);
+    },
+    /** Seeds jumping in the cups of a wooden board, then settling. */
+    seeds(side: number, strength = 1): void {
+      const now = context.currentTime;
+      note(now, 240, 170, 0.10, 0.12 * strength, side, master, "triangle");
+      for (let i = 0; i < 26; i++) {
+        const t = now + 0.02 + 1.0 * (i / 26) ** 1.5 + 0.02 * Math.random();
+        const pitch = 1500 + 1300 * Math.random();
+        note(t, pitch, pitch * 0.86, 0.028, 0.050 * strength * (1 - i / 30), side + 0.12 * (Math.random() - 0.5), master, "triangle");
+        burst(t, "bandpass", 3100 + 1500 * Math.random(), 4, 0.012, 0.13 * strength * (1 - i / 30), side);
+      }
+    },
     /** A coconut on sand. */
     thud(side: number, strength = 1): void {
       const now = context.currentTime;

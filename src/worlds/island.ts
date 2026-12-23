@@ -25,6 +25,7 @@ import { createFarLights, createFlare, createHorizon, createPane, createSurface,
 import { createSpray, type Spray } from "./island-spray";
 import { createStir, type Stir } from "./island-stir";
 import { createCrabs, createDolphins, createFalls, createFire, createLantern, createPalms, createStar, FALLS_FOOT } from "./island-things";
+import { BASKET_AT, BOARD_AT, createModels, type Models } from "./island-models";
 import { createPhotos } from "./island-photos";
 import { createPicker, type Hit, type Pickable, type Place } from "./island-touch";
 import { NOISE_MAP } from "./space-look";
@@ -147,6 +148,7 @@ export const createIslandWorld = (): IslandWorld => {
     birds: Birds; palms: ReturnType<typeof createPalms>; crabs: ReturnType<typeof createCrabs>; dolphins: ReturnType<typeof createDolphins>;
     fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; falls: ReturnType<typeof createFalls>; spray: Spray;
   } | null = null;
+  let models: Models | null = null;
   const pickable: Pickable[] = [];
   const picker = createPicker(rig, () => pane, canoe, pickable);
   const [blaze, lantern, shaking, tall] = [{ value: 0 }, { value: 1 }, { value: new Vector3() }, { value: 1 }];
@@ -238,6 +240,22 @@ export const createIslandWorld = (): IslandWorld => {
     life?.falls.part(at, seconds);
     voice?.playing?.splash(sideOf(at.x, at.z), 0.7);
   };
+  const liftLid = (): void => {
+    if (!models) return;
+    models.lift();
+    voice?.playing?.lid(sideOf(BASKET_AT.x, BASKET_AT.z), loudAt(BASKET_AT));
+  };
+  const rattleSeeds = (): void => {
+    models?.rattle();
+    voice?.playing?.seeds(sideOf(BOARD_AT.x, BOARD_AT.z), loudAt(BOARD_AT));
+  };
+  /** Small things are gone up to first. True once you are there. */
+  const isNear = (at: Vector3): boolean => {
+    if (around.seen.zoom > 2.5 && around.seen.focus.distanceTo(at) < 7 && forward.z < 0) return true;
+    // From a little above, to see into it.
+    around.visit(at.clone().setY(at.y - 0.5), 0.1, 0.40, 6);
+    return false;
+  };
   /** Things that answer to one touch. Dragging on from them moves you round. */
   const greet = ({ thing, at, which }: Hit): void => {
     if (!life) return;
@@ -247,6 +265,8 @@ export const createIslandWorld = (): IslandWorld => {
     else if (thing === "fire") lightFire();
     else if (thing === "lantern") switchLantern();
     else if (thing === "falls") partFalls(at);
+    else if (thing === "basket") liftLid();
+    else if (thing === "board") rattleSeeds();
   };
   const knock = (): void => {
     if (dipped < 0.4) return;
@@ -333,10 +353,15 @@ export const createIslandWorld = (): IslandWorld => {
     add(beacon, rig.world);
 
     const surface = createSurface(shared, new Matrix4());
-    const ground = new Mesh(await buildIsland(breathe, context.software), surface);
+    const built = await buildIsland(breathe, context.software);
+    const ground = new Mesh(built.ground, surface);
     // The far islands are always in it, so it is never out of sight.
     ground.frustumCulled = false;
     add(ground, solid);
+    const standIns = new Mesh(built.standIns, surface);
+    standIns.frustumCulled = false;
+    add(standIns, solid);
+    models = createModels(shared, surface, standIns, rig.eye);
     for (const plants of await plantIsland(surface, context.software, breathe)) {
       add(plants, solid);
       planted.push(plants);
@@ -386,7 +411,7 @@ export const createIslandWorld = (): IslandWorld => {
       planted.push(herd);
     }
     for (const mesh of [fire.flames, star.mesh, ...falls.meshes]) add(mesh, rig.world);
-    pickable.push(birds, palms, crabs, fire, lamp, falls);
+    pickable.push(birds, palms, crabs, fire, lamp, falls, models.basket, models.board);
     life = { birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
     await breathe();
 
@@ -471,7 +496,7 @@ export const createIslandWorld = (): IslandWorld => {
       ctx = context;
       await build(context);
       // With no graphics card they would cost more than they add.
-      if (ctx && !context.software) void photos.load(context.renderer);
+      if (ctx && !context.software) void photos.load(context.renderer).then(() => ctx && models?.load(ctx));
       if (!ctx) return;
       const recordings = createRecordings();
       recordings.load();
@@ -486,6 +511,7 @@ export const createIslandWorld = (): IslandWorld => {
     update(dt) {
       clock.value += dt;
       photos.tick(dt, way > 0 && rig.root.visible);
+      models?.tick(dt, way > 0 && rig.root.visible);
       glow.value = blink(clock.value);
       if (way === 1 && chosen === null) {
         stayed += dt;
@@ -581,7 +607,7 @@ export const createIslandWorld = (): IslandWorld => {
       around.comeCloser(zoom, at && ctx ? picker.look(at.x, at.y, ctx.camera).at : null);
     },
     get moving() {
-      const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy);
+      const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy || (models?.busy ?? false));
       return lively || around.moving || (stir?.busy ?? false) || mooring.speed > 0.05 || visited < VISIT_SECONDS;
     },
     over(x, y) {
@@ -680,7 +706,11 @@ export const createIslandWorld = (): IslandWorld => {
         if (seen.length) shakePalm(seen[spot++ % seen.length]!.i);
       } else if (thing === "fire") lightFire();
       else if (thing === "lantern") switchLantern();
-      else if (thing === "star") wish(picker.way((Math.random() - 0.5) * 1.1, 0.35 + 0.45 * Math.random(), ctx.camera));
+      else if (thing === "basket") {
+        if (isNear(BASKET_AT)) liftLid();
+      } else if (thing === "board") {
+        if (isNear(BOARD_AT)) rattleSeeds();
+      } else if (thing === "star") wish(picker.way((Math.random() - 0.5) * 1.1, 0.35 + 0.45 * Math.random(), ctx.camera));
       else {
         // The falls are round the back, so go there first.
         const middle = new Vector3(FALLS.x, life.falls.middle, FALLS.lip - 1.5);
@@ -702,6 +732,7 @@ export const createIslandWorld = (): IslandWorld => {
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
       for (const plants of planted) plants.dispose();
       photos.dispose();
+      models?.dispose();
       mirror.dispose();
       stir?.dispose();
       voice?.dispose();

@@ -135,6 +135,63 @@ const SHADOWS = /* glsl */ `
       + w2.y * (w0.x * TAP(a.x, c.y) + 7.0 * TAP(b.x, c.y) + w2.x * TAP(c.x, c.y))) / 144.0;
   }`;
 
+/** Everything that lights a solid thing at `vPlace`, and the air in front of it. "look" points back at you, "flat_" is the normal without its bumps. */
+const LIT = /* glsl */ `
+  vec3 lit(vec3 base, vec3 normal, vec3 flat_, vec3 look, float away, float open, float wet, float polish, bool leafy) {
+    vec3 view = -look;
+    vec3 light = mix(uDown, uUp, normal.y * 0.5 + 0.5) * open;
+    // Straight from the sun or the moon.
+    float facing = dot(normal, uKeyDir);
+    float sun = (leafy || facing > 0.0) ? sunlit(vPlace + (leafy ? uKeyDir * 0.16 : flat_ * 0.12 + uKeyDir * 0.05)) : 0.0;
+    light += uKey * sun * (leafy ? max(facing * 0.6 + 0.4, 0.0) * 0.8 : max(facing, 0.0));
+    // Leaves glow when it is behind them.
+    if (leafy) light += uKey * vec3(0.95, 0.90, 0.30) * sun * (0.24 + 0.76 * pow(max(dot(view, uKeyDir), 0.0), 4.0)) * 0.95 * (1.0 - 0.9 * uMoon);
+    // The glow behind comes round the edges of things.
+    vec3 low = normalize(uSunFlat + vec3(0.0, 0.22, 0.0));
+    float round = max(dot(normal, low) * 0.62 + 0.38, 0.0);
+    light += uRim * round * round * (leafy ? 0.34 : 0.85) * open * smoothstep(-0.55, 0.15, normal.y);
+
+    // The lamps.
+    vec3 to = LIGHT - vPlace;
+    float near = length(to);
+    to /= near;
+    float spill = smoothstep(-0.12, 0.45, dot(-to, FRONT)) * (0.55 + 0.45 * uGlow);
+    light += vec3(1.0, 0.44, 0.13) * uLamp * spill * 7.5 * max(dot(normal, to) * 0.75 + 0.25, 0.0) * mix(open, 1.0, 0.5) / (1.0 + near * near * 0.36);
+    to = LANTERN - vPlace;
+    near = length(to);
+    light += vec3(1.0, 0.50, 0.17) * uLamp * uLantern * 2.4 * max(dot(normal, to / near) * 0.7 + 0.3, 0.0) / (1.0 + near * near * 0.9);
+
+    to = FIRE - vPlace;
+    near = length(to);
+    light += vec3(1.0, 0.36, 0.08) * uBlaze * (0.12 + 0.88 * uLamp) * 2.8 * max(dot(normal, to / near) * 0.7 + 0.3, 0.0) / (1.0 + near * near * 0.30);
+
+    vec3 color = base * light;
+    // Wet and metal things catch the sky.
+    float edge = pow(1.0 - max(dot(normal, look), 0.0), 4.0);
+    if (polish > 0.06) color += air(normalize(reflect(view, normal) + vec3(0.0, 0.06, 0.0))) * edge * polish * open;
+    if (sun > 0.0) color += uKey * sun * pow(max(dot(reflect(view, normal), uKeyDir), 0.0), mix(18.0, 60.0, wet)) * (leafy ? 0.10 : polish * 0.7);
+    // Distance: things go the colour of the air in front of them. Counted from
+    // the glass, or a narrow screen, seen from further back, would fog over.
+    float beyond = max(away - uGlass, 0.0);
+    float mist = (1.0 - exp(-max(beyond - 10.0, 0.0) * 0.0027)) * pow(1.0 - max(look.y, 0.0), 9.0);
+    // Near things stand in the cool air higher up, not in the fire along the
+    // horizon, which would turn every green to mud. Only far ones melt into that.
+    float lifted = mix(0.24, 0.02, smoothstep(70.0, 230.0, beyond));
+    vec3 veil = air(normalize(vec3(view.x, lifted, view.z)));
+    color = mix(color, veil, mist);
+    return color;
+  }`;
+
+/** For anything else solid that should stand in the same light. It wants `vPlace`, and the surface's uniforms. */
+export const LIGHTING = /* glsl */ `
+  uniform vec3 uLooker;
+  uniform float uGlow, uTime, uCasting, uGlass, uBlaze, uLantern;
+  ${HOUR}
+  ${SKY}
+  ${LAMPS}
+  ${SHADOWS}
+  ${LIT}`;
+
 /** Waves that tile, as slopes across and along, then height. Looked up at several sizes, it makes a whole sea. */
 export const makeWaves = async (pause: Pause): Promise<Texture> => {
   const size = 256;
@@ -397,16 +454,11 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
       gl_Position = uCasting > 0.5 ? uShadowFrom * vec4(vPlace, 1.0) : projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     }`,
   fragmentShader: /* glsl */ `
-    uniform vec3 uLooker;
-    uniform float uGlow, uTime, uCasting, uGlass, uBlaze, uLantern;
     /** Where it stands with no wind, so bark moves with its tree. */
     varying vec3 vPlace, vNormal, vColor, vStill;
     varying float vKind;
-    ${HOUR}
     ${noise(3)}
-    ${SKY}
-    ${LAMPS}
-    ${SHADOWS}
+    ${LIGHTING}
     ${PHOTOS}
     void main() {
       float high = vPlace.y - (${SEA});
@@ -571,51 +623,9 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         }
       }
       base *= 1.0 - 0.5 * wet;
-      vec3 view = normalize(vPlace - uLooker);
-
       bool leafy = kind == ${KIND.leaf};
-      vec3 light = mix(uDown, uUp, normal.y * 0.5 + 0.5) * open;
-      // Straight from the sun or the moon.
-      float facing = dot(normal, uKeyDir);
-      float sun = (leafy || facing > 0.0) ? sunlit(vPlace + (leafy ? uKeyDir * 0.16 : flat_ * 0.12 + uKeyDir * 0.05)) : 0.0;
-      light += uKey * sun * (leafy ? max(facing * 0.6 + 0.4, 0.0) * 0.8 : max(facing, 0.0));
-      // Leaves glow when it is behind them.
-      if (leafy) light += uKey * vec3(0.95, 0.90, 0.30) * sun * (0.24 + 0.76 * pow(max(dot(view, uKeyDir), 0.0), 4.0)) * 0.95 * (1.0 - 0.9 * uMoon);
-      // The glow behind comes round the edges of things.
-      vec3 low = normalize(uSunFlat + vec3(0.0, 0.22, 0.0));
-      float round = max(dot(normal, low) * 0.62 + 0.38, 0.0);
-      light += uRim * round * round * (leafy ? 0.34 : 0.85) * open * smoothstep(-0.55, 0.15, normal.y);
-
-      // The lamps.
-      vec3 to = LIGHT - vPlace;
-      float near = length(to);
-      to /= near;
-      float spill = smoothstep(-0.12, 0.45, dot(-to, FRONT)) * (0.55 + 0.45 * uGlow);
-      light += vec3(1.0, 0.44, 0.13) * uLamp * spill * 7.5 * max(dot(normal, to) * 0.75 + 0.25, 0.0) * mix(open, 1.0, 0.5) / (1.0 + near * near * 0.36);
-      to = LANTERN - vPlace;
-      near = length(to);
-      light += vec3(1.0, 0.50, 0.17) * uLamp * uLantern * 2.4 * max(dot(normal, to / near) * 0.7 + 0.3, 0.0) / (1.0 + near * near * 0.9);
-
-      to = FIRE - vPlace;
-      near = length(to);
-      light += vec3(1.0, 0.36, 0.08) * uBlaze * (0.12 + 0.88 * uLamp) * 2.8 * max(dot(normal, to / near) * 0.7 + 0.3, 0.0) / (1.0 + near * near * 0.30);
-
-      vec3 color = base * light;
-      // Wet and metal things catch the sky.
-      float edge = pow(1.0 - max(dot(normal, look), 0.0), 4.0);
       float polish = kind == ${KIND.tin} ? 0.55 : leafy ? 0.05 : 0.05 + (kind == ${KIND.stone} ? 0.26 : 0.6) * wet;
-      if (polish > 0.06) color += air(normalize(reflect(view, normal) + vec3(0.0, 0.06, 0.0))) * edge * polish * open;
-      if (sun > 0.0) color += uKey * sun * pow(max(dot(reflect(view, normal), uKeyDir), 0.0), mix(18.0, 60.0, wet)) * (leafy ? 0.10 : polish * 0.7);
-      // Distance: things go the colour of the air in front of them. Counted from
-      // the glass, or a narrow screen, seen from further back, would fog over.
-      float beyond = max(away - uGlass, 0.0);
-      float mist = (1.0 - exp(-max(beyond - 10.0, 0.0) * 0.0027)) * pow(1.0 - max(look.y, 0.0), 9.0);
-      // Near things stand in the cool air higher up, not in the fire along the
-      // horizon, which would turn every green to mud. Only far ones melt into that.
-      float lifted = mix(0.24, 0.02, smoothstep(70.0, 230.0, beyond));
-      vec3 veil = air(normalize(vec3(view.x, lifted, view.z)));
-      color = mix(color, veil, mist);
-      gl_FragColor = vec4(color, 1.0);
+      gl_FragColor = vec4(lit(base, normal, flat_, look, away, open, wet, polish, leafy), 1.0);
     }`,
 });
 

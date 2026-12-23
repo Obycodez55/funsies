@@ -111,6 +111,8 @@ export const createPointerControl = (surface: HTMLElement) => {
       d: { type: "touch", thing: "dolphin" },
       s: { type: "touch", thing: "star" },
       r: { type: "touch", thing: "falls" },
+      o: { type: "touch", thing: "basket" },
+      g: { type: "touch", thing: "board" },
       ",": { type: "time", hours: -0.5 },
       ".": { type: "time", hours: 0.5 },
       t: { type: "time", moment: event.shiftKey ? -1 : 1 },

@@ -29,11 +29,11 @@ export interface Ray {
 /** Fingers are wider than a mouse, and a hand in the air wobbles. As a share of the distance. */
 const SLACK = IS_TOUCH ? 0.0095 : 0.0058;
 /** How far along the ray it passes a ball, or Infinity for a miss. */
-export const passes = ({ from, toward }: Ray, x: number, y: number, z: number, radius: number): number => {
+export const passes = ({ from, toward }: Ray, x: number, y: number, z: number, radius: number, slack = SLACK): number => {
   const [dx, dy, dz] = [x - from.x, y - from.y, z - from.z];
   const along = dx * toward.x + dy * toward.y + dz * toward.z;
   if (along < 1) return Infinity;
-  const reach = radius + along * SLACK;
+  const reach = radius + along * slack;
   return dx * dx + dy * dy + dz * dz - along * along < reach * reach ? along : Infinity;
 };
 /** Something that can say whether a line of sight meets it. */

@@ -4,7 +4,7 @@ import { HOME_FOCUS, SEA_Y, type Around } from "./fall-path";
 import { HOUSE_AT, land } from "./island-land";
 
 /** How close you may come, as zoom. */
-const CLOSEST = 4.5;
+const CLOSEST = 6;
 const LOWEST = -0.03;
 const HIGHEST = 0.95;
 /** The hill stands in the way from behind, so you rise a little as you go round. */

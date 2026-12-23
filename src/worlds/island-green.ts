@@ -168,7 +168,7 @@ const makePlantain = (seed: number, blades: number, colour: number): BufferGeome
 };
 
 /** Clear of the house, its yard, the way to the door, the fire and the falls. */
-const free = (x: number, z: number, room: number): boolean =>
+export const free = (x: number, z: number, room: number): boolean =>
   Math.hypot(x - HOUSE_AT.x, z - HOUSE_AT.z) > 3.4 + room && toPath(x, z) > 0.55 + room * 0.5 && Math.hypot((x + 3.7) / 3.4, (z + 21) / 1.3) > 1
   && Math.hypot(x - FIRE_AT.x, z - FIRE_AT.z) > 2.2 + room * 0.3 && (z > FALLS.lip + 3.5 || Math.abs(x - FALLS.x) > 2.3 + Math.max(room, 0) * 0.8);
 
