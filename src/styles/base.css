@@ -560,7 +560,15 @@ canvas {
     padding: 0 10px;
   }
 
+  /* It gives way on the smallest phones, or it would lie over the button beside it. */
   .day-dial input {
-    width: 96px;
+    width: clamp(48px, 100vw - 296px, 96px);
+  }
+}
+
+@media (max-width: 350px) {
+  .controls-bar button:not(.round-button) {
+    padding: 0 9px;
+    font-size: 12px;
   }
 }

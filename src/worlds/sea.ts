@@ -46,6 +46,10 @@ const FIRST_WHALE = 55;
 const NEXT_WHALE = [170, 270] as const;
 const AFTER_AWAY = 25;
 
+/** The far side of the octopus, arms and all, and how far left the hero can go to let it in. */
+const OCTOPUS_REACH = 14.2;
+const MOST_ASIDE = 2.5;
+
 export type SeaGrip = "surface" | "water" | "octopus";
 
 export const createSeaWorld = () => {
@@ -64,6 +68,8 @@ export const createSeaWorld = () => {
   let ctx: AppContext | null = null;
   let fit = 1;
   let glass = DEFAULT_HEAD_Z_CM;
+  /** On a screen too narrow for both, how far everything moves left to make room for the octopus. */
+  let aside = 0;
   /** friend: 0 to come closer to the hero, 1 to the octopus. */
   const now = { turn: 0, lift: 0, zoom: 1, friend: 0 };
   const wanted = { turn: 0, lift: 0, zoom: 1, friend: 0 };
@@ -159,7 +165,7 @@ export const createSeaWorld = () => {
         createJelly(shared, shapes, { size: 1.35, tint: [0.85, 0.97, 1.0], deep: [0.25, 0.60, 0.90], shine: [0.10, 0.72, 1.0], arms: 3.6, lines: 6.5, beat: 0.62 }, new Vector3(9.2, -2.6, -12), 3.9, 9.8),
       ];
       await breathe();
-      const land = createSeaLand({ ...shared, uHero: { value: hero.body } });
+      const land = createSeaLand({ ...shared, uHero: { value: hero.body } }, context.software);
       await breathe();
       const aloft = createAloft(shared);
       const swarm = createSwarm(shared);
@@ -198,6 +204,11 @@ export const createSeaWorld = () => {
       spin.setFromEuler(angles.set(now.lift, 0, 0)).multiply(new Quaternion().setFromEuler(new Euler(0, -now.turn, 0)));
       place.copy(HERO_AT).applyQuaternion(spin).multiplyScalar(-now.zoom).add(HERO_AT);
       place.add(away.copy(FRIEND_AT).sub(HERO_AT).applyQuaternion(spin).multiplyScalar((1 - now.zoom) * now.friend));
+      if (aside > 0) {
+        // Whichever you come closer to comes to the middle, or it would grow past the edge.
+        const middle = -lerp(HERO_AT.x, FRIEND_AT.x - 0.8, now.friend);
+        place.x += lerp(-aside, middle, smooth(1, CLOSEST, now.zoom) * Math.min(aside, 1));
+      }
       place.y -= (TOP - 3) * (1 - under);
       root.matrix.compose(place.multiplyScalar(fit), spin, scale.setScalar(fit * now.zoom));
       root.updateMatrixWorld(true);
@@ -500,6 +511,10 @@ export const createSeaWorld = () => {
     resize(size: ViewportSize): void {
       screen = physicalScreenCm(size);
       fit = Math.max(screen.width, screen.height * 0.6) / 30;
+      // An upright phone: first move over, and only then make everything smaller.
+      const room = screen.width / 2 / fit;
+      aside = clamp(OCTOPUS_REACH - room, 0, MOST_ASIDE);
+      fit = Math.min(fit, screen.width / 2 / (OCTOPUS_REACH - MOST_ASIDE));
     },
     dispose(): void {
       ctx = null;

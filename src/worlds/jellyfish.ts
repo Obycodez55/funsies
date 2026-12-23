@@ -117,7 +117,7 @@ interface Shapes { bell: BufferGeometry; arms: BufferGeometry; lines: BufferGeom
 export const createShapes = (): Shapes => ({
   bell: IS_TOUCH ? bellGeometry(96, 26) : bellGeometry(160, 44),
   arms: strips(ARMS * 2, IS_TOUCH ? 60 : 110, 6),
-  lines: strips(LINES, IS_TOUCH ? 34 : 56, 1),
+  lines: strips(LINES, 56, 1),
 });
 
 export interface JellyLook {

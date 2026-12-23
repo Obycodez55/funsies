@@ -71,8 +71,8 @@ export const floorAt = (x: number, z: number, edge = edgeAt(z)): number => {
   return y + heads * (0.6 + 0.6 * rugged(x * 0.4, 1, z * 0.4));
 };
 
-const ledge = (): BufferGeometry => {
-  const fine = IS_TOUCH ? 0.6 : 1;
+const ledge = (coarse: boolean): BufferGeometry => {
+  const fine = coarse ? 0.6 : IS_TOUCH ? 0.8 : 1;
   return sheet(Math.round(190 * fine), Math.round(230 * fine), (u, v, to) => {
     const z = 13 - 303 * v ** 1.6;
     // It turns the corner on your side of the glass, or a tall screen would look into the rock.
@@ -95,7 +95,7 @@ const ledge = (): BufferGeometry => {
 };
 
 /** A spire of rock standing in the open water, for something to look past. */
-const spire = (cx: number, cz: number, top: number, wide: number, seed: number): BufferGeometry => sheet(IS_TOUCH ? 40 : 64, IS_TOUCH ? 50 : 90, (u, v, to) => {
+const spire = (cx: number, cz: number, top: number, wide: number, seed: number, coarse: boolean): BufferGeometry => sheet(coarse ? 40 : IS_TOUCH ? 56 : 64, coarse ? 50 : IS_TOUCH ? 76 : 90, (u, v, to) => {
   const turn = -u * Math.PI * 2;
   const y = top - 130 * v ** 1.5;
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
@@ -113,8 +113,8 @@ const nearAt = (x: number, z: number): number => {
   const knobs = rugged(x * 0.9 + 5, floor * 0.9, z * 0.9) - 0.6;
   return floor - 0.35 + 0.42 * smooth(0, 1.2, inside) + proud * 0.30 * Math.min(knobs, 0.22);
 };
-const nearRock = (): BufferGeometry => {
-  const [across, along] = IS_TOUCH ? [64, 64] : [118, 118];
+const nearRock = (coarse: boolean): BufferGeometry => {
+  const [across, along] = coarse || IS_TOUCH ? [64, 64] : [118, 118];
   return sheet(across, along, (u, v, to) => {
     const x = NEAR.left + (NEAR.right - NEAR.left) * u;
     const z = NEAR.front + (NEAR.back - NEAR.front) * v;
@@ -197,8 +197,9 @@ const paintSign = (): CanvasTexture => {
 };
 
 /** Everything solid down there. aKind: 0 rock and sand, 1 the danfo's paint, 2 dark, 3 its lamps, 4 what grows (aOwn is its colour). */
-export const createSeabed = (uniforms: Uniforms): ShaderMaterial => new ShaderMaterial({
+export const createSeabed = (uniforms: Uniforms, software: boolean): ShaderMaterial => new ShaderMaterial({
   side: DoubleSide, uniforms,
+  defines: { ...(IS_TOUCH || software ? { LIGHT: "" } : {}), ...(software ? { BARE: "" } : {}) },
   vertexShader: /* glsl */ `
     attribute float aKind;
     attribute vec3 aOwn;
@@ -222,6 +223,20 @@ export const createSeabed = (uniforms: Uniforms): ShaderMaterial => new ShaderMa
     varying float vKind, vWet;
     ${WATER}
     ${noise(4)}
+    /** Each finer layer is turned against the last, or their grids line up and the rock looks built of little blocks. */
+    const mat3 TURN = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+    float coarse(vec3 p) { return 0.5 * noise3(p) + 0.25 * noise3(TURN * p * 2.03 + 17.1); }
+    const mat3 TURN2 = TURN * TURN * 4.1209, TURN3 = TURN * TURN * TURN * 8.3654;
+    float layers(vec3 p) { return coarse(p) + 0.125 * noise3(TURN2 * p + 31.7) + 0.0625 * noise3(TURN3 * p + 57.3); }
+    /** The shape of the rock's bumps; the finest are left out on lighter machines. */
+    float bumps(vec3 p) {
+      #ifdef LIGHT
+      return coarse(p);
+      #else
+      return layers(p);
+      #endif
+    }
+    float pocks(vec3 p) { return noise3(TURN * p * 15.0); }
     void main() {
       vec3 look = normalize(vAt - uEye);
       vec3 n = unit(vNormal);
@@ -231,32 +246,42 @@ export const createSeabed = (uniforms: Uniforms): ShaderMaterial => new ShaderMa
       float open = 1.0, gloss = 0.0;
       // Right behind the glass, all the small things a rock is made of.
       float close = smoothstep(105.0, 74.0, distance(vAt, uEye));
-      float pore = 0.5, speck = 0.5;
+      float pore = 0.5, speck = 0.5, hole = 0.5;
       if (close > 0.0) {
-        pore = mix(0.5, noise3(vAt * 15.0), close);
-        speck = mix(0.5, noise3(vAt * 33.0), close);
+        hole = pocks(vAt);
+        pore = mix(0.5, 0.5 + 1.2 * (0.62 * hole + 0.38 * noise3(vAt.zxy * TURN * 24.7) - 0.5), close);
+        speck = mix(0.5, noise3(TURN * (TURN * vAt) * 33.0), close);
       }
       if (vKind < 0.5) {
         float flat_ = smoothstep(0.74, 0.93, n.y + 0.16 * (big - 0.5)) * smoothstep(${(SHELF + 2.4).toFixed(1)}, ${(SHELF + 0.6).toFixed(1)}, vAt.y) * step(${(SHELF - 3).toFixed(1)}, vAt.y);
-        // Bumps too small to build.
-        vec3 e = vec3(0.16, 0.0, 0.0), q = vAt * 1.3;
-        float here = fbm(q);
-        vec3 dent = vec3(fbm(q + e.xyy) - here, fbm(q + e.yxy) - here, fbm(q + e.yyx) - here) / 0.16;
-        n = normalize(n - dent * 1.15 * (1.0 - flat_));
-        if (close > 0.0) {
-          vec3 s = vec3(0.028, 0.0, 0.0);
-          vec3 pits = vec3(noise3((vAt + s.xyy) * 15.0), noise3((vAt + s.yxy) * 15.0), noise3((vAt + s.yyx) * 15.0)) - noise3(vAt * 15.0);
-          n = normalize(n - (pits * 1.5 + (vec3(speck, fract(speck * 7.0), pore) - 0.5) * 0.22) * close * (1.0 - 0.7 * flat_));
+        float here = layers(vAt * 1.3);
+        float wander = 5.0 * noise3(vAt * 0.35);
+        vec3 rock = vec3(0.0);
+        // Under clean sand none of it would show.
+        if (flat_ < 1.0) {
+          // Bumps too small to build.
+          vec3 e = vec3(0.16, 0.0, 0.0), q = vAt * 1.3;
+          float level = bumps(q);
+          vec3 dent = vec3(bumps(q + e.xyy) - level, bumps(q + e.yxy) - level, bumps(q + e.yyx) - level) / 0.16;
+          n = normalize(n - dent * 1.15 * (1.0 - flat_));
+          if (close > 0.0) {
+            vec3 pits = vec3(0.0);
+            #ifndef BARE
+            vec3 s = vec3(0.028, 0.0, 0.0);
+            pits = vec3(pocks(vAt + s.xyy), pocks(vAt + s.yxy), pocks(vAt + s.yyx)) - hole;
+            #endif
+            n = normalize(n - (pits * 1.5 + (vec3(speck, fract(speck * 7.0), pore) - 0.5) * 0.22) * close * (1.0 - 0.7 * flat_));
+          }
+          rock = mix(vec3(0.055, 0.062, 0.070), mix(vec3(0.235, 0.215, 0.200), vec3(0.32, 0.29, 0.27), close), here * 0.9 + 0.3 * (fine - 0.5) + 0.5 * (pore - 0.5) + 0.35 * (speck - 0.5));
+          // What grows on it: pinks, rusts and ochres in patches.
+          float crust = smoothstep(mix(0.50, 0.56, close), mix(0.68, 0.61, close), layers(vAt * 0.8 + 9.0) + 0.16 * (pore - 0.5) + 0.08 * (speck - 0.5));
+          vec3 grown = mix(vec3(0.40, 0.095, 0.16), vec3(0.46, 0.25, 0.070), smoothstep(0.4, 0.6, noise3(vAt * 0.45 + 4.0) + 0.3 * (pore - 0.5)));
+          grown = mix(grown, vec3(0.10, 0.22, 0.13), smoothstep(0.52, 0.66, noise3(vAt * 0.31 + 20.0) + 0.3 * (pore - 0.5)));
+          rock = mix(rock, grown * (0.55 + 0.9 * fine) * (0.55 + 0.9 * pore), crust * mix(0.72, 0.86, close));
         }
-        vec3 rock = mix(vec3(0.055, 0.062, 0.070), mix(vec3(0.235, 0.215, 0.200), vec3(0.32, 0.29, 0.27), close), here * 0.9 + 0.3 * (fine - 0.5) + 0.5 * (pore - 0.5) + 0.35 * (speck - 0.5));
-        // What grows on it: pinks, rusts and ochres in patches.
-        float crust = smoothstep(mix(0.50, 0.56, close), mix(0.68, 0.61, close), fbm(vAt * 0.8 + 9.0) + 0.16 * (pore - 0.5) + 0.08 * (speck - 0.5));
-        vec3 grown = mix(vec3(0.40, 0.095, 0.16), vec3(0.46, 0.25, 0.070), smoothstep(0.4, 0.6, noise3(vAt * 0.45 + 4.0) + 0.3 * (pore - 0.5)));
-        grown = mix(grown, vec3(0.10, 0.22, 0.13), smoothstep(0.52, 0.66, noise3(vAt * 0.31 + 20.0) + 0.3 * (pore - 0.5)));
-        rock = mix(rock, grown * (0.55 + 0.9 * fine) * (0.55 + 0.9 * pore), crust * mix(0.72, 0.86, close));
         open = mix(0.42, 1.0, smoothstep(0.30, 0.62, here)) * mix(1.0, smoothstep(0.12, 0.40, pore), 0.42 * close * (1.0 - flat_));
-        float ripple = sin(vAt.x * 3.1 + vAt.z * 1.5 + 5.0 * noise3(vAt * 0.35)) * 0.5 + 0.5;
-        n = normalize(n + flat_ * vec3(cos(vAt.x * 3.1 + vAt.z * 1.5 + 5.0 * noise3(vAt * 0.35)) * 0.16, 0.0, 0.05));
+        float ripple = sin(vAt.x * 3.1 + vAt.z * 1.5 + wander) * 0.5 + 0.5;
+        n = normalize(n + flat_ * vec3(cos(vAt.x * 3.1 + vAt.z * 1.5 + wander) * 0.16, 0.0, 0.05));
         vec3 sand = vec3(0.50, 0.44, 0.34) * (0.72 + 0.20 * ripple + 0.22 * grit + 0.35 * (speck - 0.5)) * (0.8 + 0.4 * big);
         base = mix(rock, sand, flat_);
       } else if (vKind > 3.5) {
@@ -423,14 +448,14 @@ const buildDanfo = (): BufferGeometry => {
 };
 
 export const DANFO_AT = new Vector3(14, SHELF - 0.35, -31);
-export const createSeaLand = (uniforms: Uniforms) => {
+export const createSeaLand = (uniforms: Uniforms, software: boolean) => {
   const root = new Group();
   const place = new Matrix4().makeRotationY(-2.62).multiply(new Matrix4().makeRotationX(0.13)).multiply(new Matrix4().makeRotationZ(0.07)).setPosition(DANFO_AT);
   const lampAt = new Vector3(LONG / 2 + 0.3, 1.42, 1.45).applyMatrix4(place);
   const lampTo = new Vector3(1, 0.06, 0).transformDirection(place);
   const sign = paintSign();
   const all = { ...uniforms, uSign: { value: sign }, uLampAt: { value: lampAt }, uLampTo: { value: lampTo } };
-  const material = createSeabed(all);
+  const material = createSeabed(all, software);
   const own = (geometry: BufferGeometry): BufferGeometry => {
     const flat = geometry;
     flat.setAttribute("aKind", new BufferAttribute(new Float32Array(flat.attributes.position!.count), 1));
@@ -440,7 +465,7 @@ export const createSeaLand = (uniforms: Uniforms) => {
   const danfo = buildDanfo();
   danfo.setAttribute("aOwn", danfo.attributes.position!.clone());
   danfo.applyMatrix4(place);
-  const meshes = [settled(place), own(nearRock()), own(ledge()), own(spire(-46, -92, 1, 9, 2)), own(spire(-92, -165, 14, 15, 7)), danfo].map((geometry) => new Mesh(geometry, material));
+  const meshes = [settled(place), own(nearRock(software)), own(ledge(software)), own(spire(-46, -92, 1, 9, 2, software)), own(spire(-92, -165, 14, 15, 7, software)), danfo].map((geometry) => new Mesh(geometry, material));
   for (const mesh of meshes) {
     mesh.frustumCulled = false;
     root.add(mesh);
