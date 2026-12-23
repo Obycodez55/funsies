@@ -283,12 +283,13 @@ const switchWorld = (nextMode: AppMode): void => {
 
 const handleKeySwitch = (event: KeyboardEvent): void => {
   if (event.metaKey || event.ctrlKey || arriving) return;
-  const key = event.key.toLowerCase();
-  if (key === "s") switchWorld(APP_MODE.SPACE);
-  else if (key === "t") switchWorld(APP_MODE.TEST_WORLD);
-  else if (key === "d") overlay.toggleDebug();
-  else if (key === "[") changeStrength(-0.2);
-  else if (key === "]") changeStrength(0.2);
+  // For building with. Held with Alt, since the letters alone do things on the island.
+  if (event.altKey) {
+    if (event.code === "KeyS") switchWorld(APP_MODE.SPACE);
+    else if (event.code === "KeyT") switchWorld(APP_MODE.TEST_WORLD);
+    else if (event.code === "KeyD") overlay.toggleDebug();
+  } else if (event.key === "[") changeStrength(-0.2);
+  else if (event.key === "]") changeStrength(0.2);
 };
 
 const handleResize = (): void => {

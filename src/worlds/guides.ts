@@ -47,17 +47,41 @@ export const SPACE_GUIDE: Guide = {
 
 export const ISLAND_GUIDE: Guide = {
   name: "island-",
-  hints: [{ skill: "leave", text: IS_TOUCH ? "Pinch to climb back to space" : "Scroll out to climb back to space" }],
+  hints: [
+    { skill: "around", text: IS_TOUCH ? "Drag the island to go round it" : "Drag the island, or use the arrow keys, to go round it" },
+    { skill: "touch", text: IS_TOUCH ? "Touch the water, the birds, the palms" : "Touch things: the water, the birds, the palms" },
+    { skill: "around", text: IS_TOUCH ? "There is a waterfall round the back. Hold your finger in it" : "There is a waterfall round the back. Press R, then hold your hand in it" },
+    { skill: "zoom", text: IS_TOUCH ? "Spread two fingers to come closer" : "Scroll to come closer" },
+    { skill: "day", text: "Drag across the sky to change the time of day" },
+    { skill: "leave", text: IS_TOUCH ? "Pinch all the way out to climb back to space" : "Scroll all the way out to climb back to space" },
+  ],
   keys: IS_TOUCH
     ? [
         ["Your head", "Look around"],
-        ["Two fingers together", "Back to space"],
+        ["Drag the island", "Go round it"],
+        ["Two fingers", "Come closer, or go round"],
+        ["Drag across the sky", "Change the time of day"],
+        ["Touch the water", "Stir it. It glows at night"],
+        ["Tap anything", "Birds, palms, crabs, the fire, the window"],
+        ["Drag the canoe", "Push it about"],
+        ["Pinch all the way out", "Back to space"],
       ]
     : [
         ["Your head", "Look around"],
-        ["Scroll out", "Back to space"],
-        ["−  or  Esc", "Back to space"],
+        ["Drag the island, or swipe sideways", "Go round it"],
+        ["←  →   ↑  ↓", "Go round, higher or lower"],
+        ["Scroll, or  +  −", "Closer or further"],
+        ["Drag across the sky, or  ,  .", "Change the time of day"],
+        ["T", "The next of the day's best moments"],
+        ["Drag the water or the canoe", "Stir it, push it about"],
+        ["Click anything", "Birds, palms, crabs, the fire, the window"],
+        ["W  C  L", "Water, canoe, window"],
+        ["B  P  K", "Birds, a palm, crabs"],
+        ["F  J", "The fire, the jetty lamp"],
+        ["D  S  R", "Dolphins, a shooting star, the falls"],
+        ["0", "Back to where you began"],
+        ["Scroll all the way out, or  Esc", "Back to space"],
         ["[  ]", "Depth strength"],
-        ["Your hands", "Bring both together to go back"],
+        ["Your hands", "Pinch to touch or drag, both to come closer or go back"],
       ],
 };

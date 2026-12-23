@@ -81,7 +81,9 @@ export const createPointerControl = (surface: HTMLElement) => {
     event.preventDefault(); // pinching a trackpad would zoom the page
     used(false);
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
-    commands.push({ type: "zoom", by: Math.exp(-pixels * (event.ctrlKey ? 0.01 : 0.0015)) });
+    commands.push({ type: "zoom", by: Math.exp(-pixels * (event.ctrlKey ? 0.01 : 0.0015)), at: toScreen(event.clientX, event.clientY) });
+    const aside = (event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX) * (event.deltaMode === 1 ? 16 : 1);
+    if (!event.ctrlKey && (event.shiftKey || Math.abs(aside) > Math.abs(event.deltaY))) commands.push({ type: "around", x: aside / 400 });
   };
   const onKey = (event: KeyboardEvent): void => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -98,12 +100,26 @@ export const createPointerControl = (surface: HTMLElement) => {
       Enter: { type: "enter" },
       Escape: { type: "back" },
       Backspace: { type: "back" },
-    } as Record<string, Command>)[event.key];
+      w: { type: "touch", thing: "water" },
+      c: { type: "touch", thing: "canoe" },
+      l: { type: "touch", thing: "window" },
+      b: { type: "touch", thing: "birds" },
+      p: { type: "touch", thing: "palm" },
+      k: { type: "touch", thing: "crab" },
+      f: { type: "touch", thing: "fire" },
+      j: { type: "touch", thing: "lantern" },
+      d: { type: "touch", thing: "dolphin" },
+      s: { type: "touch", thing: "star" },
+      r: { type: "touch", thing: "falls" },
+      ",": { type: "time", hours: -0.5 },
+      ".": { type: "time", hours: 0.5 },
+      t: { type: "time", moment: event.shiftKey ? -1 : 1 },
+    } as Record<string, Command>)[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (!command) return;
     event.preventDefault();
     used(false);
-    // Holding an arrow would race across the whole map.
-    if (command.type !== "hop" || !event.repeat) commands.push(command);
+    if (event.repeat && command.type === "hop") commands.push({ ...command, again: true });
+    else if (!event.repeat || command.type === "zoom" || command.type === "time") commands.push(command);
   };
 
   surface.addEventListener("pointerdown", onDown);

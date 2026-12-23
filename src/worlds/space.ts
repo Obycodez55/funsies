@@ -821,7 +821,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
               sound?.toss(0.7, 0);
               done.push("feed");
             } else if (object && scene.visit(object)) done.push("visit");
-          } else if (command.type === "hop") {
+          } else if (command.type === "hop" && !command.again) {
             scene.travel.hop(command.x, command.y);
             done.push("hop");
           } else if (command.type === "zoom") {

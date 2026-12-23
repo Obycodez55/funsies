@@ -17,8 +17,8 @@ import {
   Vector4,
   type Material,
   type MeshStandardMaterial,
-  type WebGLRenderer,
 } from "three";
+import { drawn } from "../shared/drawn";
 import { noise, NOISE_MAP, SUN_DIRECTION, type Clock } from "./space-look";
 
 /** The rarer things out past the planets, and the stars behind everything. */
@@ -99,8 +99,8 @@ export const createStars = (count: number, random: Random, place: () => StarPlac
   });
   const points = new Points(geometry, material);
   points.frustumCulled = false;
-  points.onBeforeRender = (renderer: WebGLRenderer) => {
-    material.uniforms.uRatio!.value = renderer.getPixelRatio();
+  points.onBeforeRender = () => {
+    material.uniforms.uRatio!.value = drawn.ratio;
   };
   return { points, geometry, material };
 };

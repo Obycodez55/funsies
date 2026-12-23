@@ -5,11 +5,9 @@ export interface WindMix {
   rush: number;
   /** How deep in cloud: everything goes dull and close. */
   muffle: number;
-  /** Water, once you are down among it. */
-  sea: number;
 }
 
-/** The fall: air that builds to a roar, closes in with the cloud, then drops away to quiet water. */
+/** The fall: air that builds to a roar, closes in with the cloud, then drops away. */
 export const createWindEngine = (context: BaseAudioContext) => {
   const seconds = 5;
   const buffer = context.createBuffer(2, context.sampleRate * seconds, context.sampleRate);
@@ -46,12 +44,10 @@ export const createWindEngine = (context: BaseAudioContext) => {
   const roar = layer("lowpass", 160, 0.8, 0.5, hood);
   const body = layer("bandpass", 420, 0.7, 0.9, hood);
   const whistle = layer("bandpass", 1500, 7, 1, hood);
-  const water = layer("bandpass", 520, 0.5, 0.7, out);
-  const foam = layer("highpass", 2600, 0.4, 1, out);
   let time = 0;
 
   return {
-    update(dt: number, { rush, muffle, sea }: WindMix): void {
+    update(dt: number, { rush, muffle }: WindMix): void {
       time += dt;
       const now = context.currentTime;
       const to = (param: AudioParam, value: number, tau = 0.08): void => {
@@ -67,10 +63,6 @@ export const createWindEngine = (context: BaseAudioContext) => {
       to(whistle.level.gain, rush * rush * rush * 0.20 * (1 - muffle));
       to(whistle.filter.frequency, 900 + 1100 * rush + 160 * Math.sin(time * 1.7));
       to(hood.frequency, 9000 * Math.pow(0.075, muffle), 0.12);
-      // Slow swells, each a little different.
-      const swell = Math.pow(0.5 + 0.5 * Math.sin(time * 0.72 + Math.sin(time * 0.23)), 2);
-      to(water.level.gain, sea * (0.035 + 0.075 * swell) * loud, 0.4);
-      to(foam.level.gain, sea * (0.003 + 0.016 * swell * swell) * loud, 0.4);
     },
     dispose(): void {
       for (const source of sources) source.stop();

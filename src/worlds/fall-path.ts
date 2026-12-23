@@ -1,6 +1,6 @@
-import { Group, Matrix4, Vector3, type PerspectiveCamera } from "three";
+import { Euler, Group, Matrix4, Quaternion, Vector3, type PerspectiveCamera } from "three";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
-import { track } from "../shared/math";
+import { smooth, track } from "../shared/math";
 
 /**
  * The way down from Earth to the island, shared by everything seen on it. The
@@ -13,14 +13,14 @@ export const COVERED_AT = 0.47;
 
 export const SEA_Y = -7.5;
 /** The lit window. */
-export const LIGHT_AT = new Vector3(3.6, -4.1, -67);
+export const LIGHT_AT = new Vector3(3.6, -4.05, -21.6);
 /** Where the sun went down: ahead and a little to the left. */
 export const DUSK_TURN = 0.2;
 
 /** How far above and behind your resting place you are, and how far down you look (radians). */
 const height = track([[0.12, 1500], [0.3, 980], [0.46, 540], [0.6, 262], [0.74, 112], [0.88, 9], [0.94, 0.5], [1, 0]]);
 const back = track([[0.12, 1900], [0.3, 1230], [0.46, 740], [0.6, 392], [0.74, 200], [0.88, 58], [0.95, 13], [1, 0]]);
-const pitch = track([[0.12, 0.72], [0.3, 0.74], [0.46, 0.72], [0.6, 0.53], [0.74, 0.35], [0.88, 0.075], [1, 0]]);
+const pitch = track([[0.12, 0.72], [0.3, 0.74], [0.46, 0.72], [0.6, 0.53], [0.74, 0.40], [0.88, 0.11], [1, 0]]);
 
 /** The light's slow blink, 0 to 1. The same from space as from the sea. */
 export const blink = (time: number): number => Math.pow(0.5 + 0.5 * Math.cos((time * Math.PI * 2) / 2.8), 3);
@@ -28,8 +28,21 @@ export const blink = (time: number): number => Math.pow(0.5 + 0.5 * Math.cos((ti
 /** Never let a lowered head dip under the water. */
 const CLEARANCE = 2.2;
 
-/** Holds things on the way down, and moves them as you fly. */
-export const createRig = () => {
+/** Where you are around the island: what you circle, how far round and how high, and how close. */
+export interface Around {
+  focus: Vector3;
+  turn: number;
+  lift: number;
+  zoom: number;
+}
+/** What you circle to begin with: the beach in front of the house. */
+export const HOME_FOCUS = new Vector3(-2, SEA_Y + 3, -27);
+
+/**
+ * Holds things on the way down, and moves them as you fly. `floor` is how low
+ * your eyes may come at a place, besides the water.
+ */
+export const createRig = (floor: (x: number, z: number) => number = () => -Infinity) => {
   const root = new Group();
   const tilt = new Group();
   const world = new Group();
@@ -38,6 +51,10 @@ export const createRig = () => {
   /** From where the camera is to that place. */
   const inverse = new Matrix4();
   const eye = new Vector3();
+  const glass = { value: DEFAULT_HEAD_Z_CM };
+  const spin = new Quaternion();
+  const angles = new Euler();
+  const [away, focus, up] = [new Vector3(), new Vector3(), new Vector3()];
   let fit = 1;
 
   return {
@@ -45,23 +62,39 @@ export const createRig = () => {
     world,
     inverse,
     eye,
+    /** How far in front of you the glass is, by the island's own measure. */
+    glass,
     fit(scale: number): void {
       fit = scale;
       root.scale.setScalar(scale);
     },
-    place(way: number, camera: PerspectiveCamera, shake: { x: number; y: number }): void {
-      const rest = DEFAULT_HEAD_Z_CM / fit;
+    place(way: number, camera: PerspectiveCamera, shake: { x: number; y: number }, around?: Around): void {
+      // Climbing away, it all swings back to where the way down ends.
+      const share = around ? smooth(0.72, 0.99, way) : 0;
+      const zoom = around ? around.zoom ** share : 1;
+      const first = DEFAULT_HEAD_Z_CM / fit;
+      // Coming closer makes the island bigger, so it keeps its place behind the glass.
+      root.scale.setScalar(fit * zoom);
+      const rest = first / zoom;
+      glass.value = rest;
       tilt.position.set(0, 0, rest);
       tilt.rotation.set(pitch(way) + shake.y, 0, shake.x);
       const y = height(way);
-      const z = rest + back(way);
-      world.position.set(0, -y, -z);
+      world.quaternion.identity();
+      if (around && share > 0) {
+        world.quaternion.setFromEuler(angles.set(around.lift * share, 0, 0)).multiply(spin.setFromEuler(angles.set(0, -around.turn * share, 0)));
+        focus.copy(HOME_FOCUS).lerp(around.focus, share);
+        away.set(0, 0, first).sub(HOME_FOCUS).divideScalar(zoom);
+        world.position.copy(focus).applyQuaternion(world.quaternion).add(away).negate();
+        world.position.y -= y;
+        world.position.z -= back(way);
+      } else world.position.set(0, -y, -rest - back(way));
       root.updateMatrixWorld(true);
       eye.copy(camera.position).applyMatrix4(inverse.copy(world.matrixWorld).invert());
-      const low = SEA_Y + CLEARANCE - eye.y;
+      const low = Math.max(SEA_Y + CLEARANCE, share > 0 ? floor(eye.x, eye.z) : -Infinity) - eye.y;
       const lift = low > 3 ? low : low < -3 ? 0 : ((low + 3) * (low + 3)) / 12;
       if (lift > 0) {
-        world.position.y -= lift;
+        world.position.sub(up.set(0, lift, 0).applyQuaternion(world.quaternion));
         root.updateMatrixWorld(true);
         eye.copy(camera.position).applyMatrix4(inverse.copy(world.matrixWorld).invert());
       }

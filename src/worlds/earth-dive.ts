@@ -1,7 +1,7 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Matrix4, Points, Quaternion, ShaderMaterial, Vector3,
-  type WebGLRenderer,
 } from "three";
+import { drawn } from "../shared/drawn";
 import { clamp } from "../shared/math";
 import { COVERED_AT, DUSK_TURN } from "./fall-path";
 import { SUN_DIRECTION } from "./space-look";
@@ -111,8 +111,8 @@ export const createBeacon = () => {
   });
   const points = new Points(geometry, material);
   points.frustumCulled = false;
-  points.onBeforeRender = (renderer: WebGLRenderer) => {
-    uniforms.uRatio.value = renderer.getPixelRatio();
+  points.onBeforeRender = () => {
+    uniforms.uRatio.value = drawn.ratio;
   };
   return {
     points, geometry, material,

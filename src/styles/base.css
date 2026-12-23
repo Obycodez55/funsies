@@ -200,6 +200,8 @@ canvas {
 }
 
 .controls-bar {
+  user-select: none;
+  -webkit-user-select: none;
   position: fixed;
   bottom: calc(16px + env(safe-area-inset-bottom));
   left: 16px;
@@ -454,5 +456,107 @@ canvas {
 
   .entrance.leaving h1 {
     animation: entrance-fade 400ms ease-out forwards;
+  }
+}
+
+/* The time of day, on the island */
+.day-dial {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 16;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(220, 232, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(8, 11, 20, 0.6);
+  color: #e8f0ff;
+  font-size: 13px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 300ms ease-out,
+    visibility 300ms;
+}
+
+.day-dial.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.idle .day-dial.visible:not(.stirred, :focus-within) {
+  opacity: 0;
+}
+
+.day-dial-time {
+  min-width: 58px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.day-dial input {
+  width: clamp(110px, 20vw, 240px);
+  height: 36px;
+  margin: 0;
+  background: none;
+  cursor: grab;
+  appearance: none;
+  touch-action: none;
+}
+
+.day-dial input:active {
+  cursor: grabbing;
+}
+
+.day-dial input::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10182f, #3a3f78 6%, #e59a8f 10%, #8fc0ea 17%, #4a9be6 35%, #6fb0e4 48%, #f2b665 57%, #ef7a45 60%, #7a4a86 63%, #232d5c 67%, #0c1226 74%, #0c1226);
+}
+
+.day-dial input::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10182f, #3a3f78 6%, #e59a8f 10%, #8fc0ea 17%, #4a9be6 35%, #6fb0e4 48%, #f2b665 57%, #ef7a45 60%, #7a4a86 63%, #232d5c 67%, #0c1226 74%, #0c1226);
+}
+
+.day-dial input::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff3d6;
+  box-shadow: 0 0 0 3px rgba(8, 11, 20, 0.55), 0 0 14px rgba(255, 214, 140, 0.7);
+  appearance: none;
+}
+
+.day-dial input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff3d6;
+  box-shadow: 0 0 0 3px rgba(8, 11, 20, 0.55), 0 0 14px rgba(255, 214, 140, 0.7);
+}
+
+.day-dial input:focus-visible {
+  outline: 2px solid #ffd68c;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+
+@media (max-width: 600px) {
+  .day-dial {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .day-dial input {
+    width: 96px;
   }
 }

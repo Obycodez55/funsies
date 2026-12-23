@@ -4,6 +4,7 @@ import {
 } from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { IS_TOUCH } from "../shared/device";
+import { drawn } from "../shared/drawn";
 import { SCREEN_VERTEX, screenUniforms, type Rig } from "./fall-path";
 import { noise, NOISE_MAP, type Clock } from "./space-look";
 
@@ -126,7 +127,7 @@ export const createClouds = (rig: Rig, camera: PerspectiveCamera, clock: Clock) 
     draw(renderer: WebGLRenderer, amount: number, fog: number): void {
       mesh.visible = amount > 0.001 || fog > 0.001;
       if (!mesh.visible) return;
-      renderer.getDrawingBufferSize(size).divideScalar(SHRINK).ceil();
+      size.set(drawn.width, drawn.height).divideScalar(SHRINK).ceil();
       if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
       uniforms.uAmount.value = amount;
       uniforms.uFog.value = fog;

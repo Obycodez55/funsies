@@ -1,261 +1,461 @@
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, Mesh, PlaneGeometry,
-  ShaderMaterial, Vector3, type Material, type Object3D,
+  Color, DepthTexture, Group, HalfFloatType, type InstancedMesh, LessEqualCompare, LinearFilter, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera,
+  PlaneGeometry, Points, Vector2, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture,
 } from "three";
-import { physicalScreenCm } from "../core/camera";
-import { smooth } from "../shared/math";
-import { spaceBloomProfile } from "../shared/postfx";
-import type { AppContext, SceneModule } from "../shared/types";
-import { blink, createRig, DUSK_TURN, LIGHT_AT, SCREEN_VERTEX, screenUniforms, SEA_Y } from "./fall-path";
-import { noise, NOISE_MAP } from "./space-look";
+import { drawn } from "../shared/drawn";
+import { physicalScreenCm, seeAsFarAs } from "../core/camera";
+import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
+import { IS_TOUCH } from "../shared/device";
+import { clamp, lerp, smooth } from "../shared/math";
+import { defaultGradeProfile, spaceBloomProfile } from "../shared/postfx";
+import { createIslandEngine } from "../core/island-sound";
+import type { Voice } from "../core/audio";
+import type { AppContext, SceneModule, Touchable } from "../shared/types";
+import { createDayDial } from "../ui/day-dial";
+import { blink, createRig, LIGHT_AT, screenUniforms, SEA_Y } from "./fall-path";
+import { createAround, floorAt } from "./island-around";
+import { createBirds, type Birds } from "./island-birds";
+import { plantIsland } from "./island-green";
+import { ARRIVE_AT, CLOUD_HOUR, createHours, LINGER_AT } from "./island-hours";
+import { createMooring, HALF_LONG } from "./island-canoe";
+import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_TURN, land, LANTERN_AT } from "./island-land";
+import { createFireflies, createGulls } from "./island-life";
+import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
+import { createSpray, type Spray } from "./island-spray";
+import { createStir, type Stir } from "./island-stir";
+import { createCrabs, createDolphins, createFalls, createFire, createLantern, createPalms, createStar, FALLS_FOOT } from "./island-things";
+import { createPicker, type Hit, type Pickable, type Place } from "./island-touch";
+import { NOISE_MAP } from "./space-look";
 
-/**
- * A stand-in for the island: dark land, one lit window, dusk and the sea. The
- * sea and sky are worked out per pixel, so they reach the horizon from any height.
- */
+/** An island off Lagos at whatever hour you like: a bay, a hill, one lit window, and the sea right up to the glass. */
 
+const SIGHT_CM = 4000;
 const DESIGN_WIDTH_CM = 30;
-const ISLAND = { x: 1.5, z: -70, width: 15, depth: 10 };
+/** How long the sun takes to go down if you leave it be. */
+const SINK_SECONDS = 180;
+/** Start at any time with ?hour=0 to 24. */
+const ASKED_HOUR = new URLSearchParams(window.location.search).get("hour");
+/** Where the up and down keys stop: dawn, morning, noon, late sun, sunset, dusk, moonlight. */
+const STOPS = [6.4, 8.5, 12.5, 17.3, ARRIVE_AT, 18.9, 22];
+/** How closely the light follows your hand. */
+const FOLLOW_TAU = 0.16;
+/** What the shadows cover: a ball around the island. */
+const SHADOW_CENTRE = new Vector3(-1, -3, -31);
+const SHADOW_REACH = 38;
+/** Reflections are drawn this many times smaller: the waves break them up anyway. */
+const MIRROR_SHRINK = 2;
 
-const vec = (v: Vector3): string => `vec3(${v.toArray().map((n) => n.toFixed(4)).join(", ")})`;
-const SKY = /* glsl */ `
-  const vec3 DUSK = ${vec(new Vector3(-Math.sin(DUSK_TURN), 0, -Math.cos(DUSK_TURN)))};
-  vec3 sky(vec3 d, bool clouds) {
-    float h = max(d.y, 0.0);
-    float toward = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), DUSK), 0.0), 5.0);
-    vec3 color = mix(vec3(0.030, 0.048, 0.105), vec3(0.007, 0.013, 0.038), smoothstep(0.0, 0.5, h));
-    color += vec3(0.22, 0.078, 0.095) * exp(-h * 9.0) * (0.25 + 0.75 * toward);
-    color += vec3(0.70, 0.235, 0.055) * exp(-h * 26.0) * toward;
-    if (clouds && h > 0.002) {
-      vec2 p = d.xz / (h + 0.045);
-      float n = fbm(vec3(p * vec2(0.55, 0.9), uTime * 0.012));
-      float bank = smoothstep(0.42, 0.66, n) * smoothstep(0.0, 0.05, h);
-      vec3 under = mix(vec3(0.42, 0.13, 0.075), vec3(0.020, 0.022, 0.046), smoothstep(0.02, 0.20, h)) * (0.35 + 0.65 * toward);
-      color = mix(color, under * (0.55 + 0.9 * smoothstep(0.75, 0.45, n)), bank * 0.88);
-    }
-    return color;
-  }`;
+/** After a tap on the window: the light dips, then someone comes to look. */
+const DIP_SECONDS = 1.7;
+const VISIT_SECONDS = 5.2;
+/** Where on the screen a key stirs the water: wherever there is some, near enough to see it well. */
+const STIR_SPOTS = [[-0.1, -0.72], [-0.42, -0.6], [0.2, -0.55], [0.5, -0.66], [-0.65, -0.45], [0.7, -0.35], [0, -0.3]] as const;
+/** Dolphins only come where it is this far off, and this deep. */
+const DOLPHINS_FROM = 62;
+const DOLPHINS_DEEP = -1.0;
+
+/** The hour you last chose, so it is still that time when you come back. */
+let chosen: number | null = ASKED_HOUR === null ? null : Number(ASKED_HOUR) || 0;
+
+const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
+
+/** What a press takes hold of: something, the island itself, or the sky with its time of day. */
+export type Grip = "thing" | "island" | "sky";
 
 export interface IslandWorld extends SceneModule {
   root: Object3D;
   /** Part-way down to it, 0 to 1. */
   arrive(way: number, shake: { x: number; y: number }): void;
   sleep(asleep: boolean): void;
+  /** Move the time on or back, by so many hours. */
+  turn(hours: number): void;
+  /** To the next of the day's best moments, or the one before. */
+  skip(way: number): void;
+  /** Back to where you arrived, and the light you arrived in. */
+  home(): void;
+  /** Round the island and up or down, in radians. */
+  swing(turn: number, lift: number): void;
+  /** How close you have come: 1 is where you arrive. */
+  readonly zoom: number;
+  /** Come so close, towards what is at that point on the screen. */
+  comeCloser(zoom: number, at?: { x: number; y: number }): void;
+  /** What a hand or the mouse is over. */
+  over(x: number, y: number): { thing: Touchable | null; place: Place };
+  /** Touches whatever is there, and says what dragging from there will do. */
+  press(x: number, y: number): Grip;
+  /** The hand has moved on, still holding. */
+  drag(x: number, y: number): void;
+  /** Let go. `still` if the hand never moved. */
+  release(still: boolean): void;
+  /** The same without pointing, for the keyboard. */
+  touch(thing: Touchable): void;
 }
 
 export const createIslandWorld = (): IslandWorld => {
-  const rig = createRig();
+  const rig = createRig(floorAt);
+  const around = createAround();
+  rig.root.visible = false;
   const clock = { value: 0 };
   const glow = { value: 1 };
+  const hours = createHours();
+  const looker = { value: new Vector3() };
+  const screen = { value: new Vector2(1, 1) };
+  const ratio = { value: 1 };
+  const flare = { value: 0 };
   const geometries: BufferGeometry[] = [];
   const materials: Material[] = [];
+  const textures: Texture[] = [];
+  const planted: InstancedMesh[] = [];
   let ctx: AppContext | null = null;
+  let stayed = 0;
+  let wanted = chosen ?? ARRIVE_AT;
+  let hour = wanted;
+  const choose = (to: number): void => {
+    wanted = chosen = to;
+    dial.stir();
+  };
+  const dial = createDayDial(document.body, (to) => {
+    // The short way round, not back through the whole day.
+    choose(to + 24 * Math.round((wanted - to) / 24));
+  });
 
-  /** Height of the land above the sea, in cm, across and along the island. */
-  const land = (x: number, z: number): number => {
-    const r = Math.hypot(x / ISLAND.width, z / ISLAND.depth);
-    const hill = Math.exp(-Math.pow((x + 5) / 5.2, 2) - Math.pow(z / 5, 2)) * 4.6 + Math.exp(-Math.pow((x - 4) / 7, 2) - Math.pow(z / 6, 2)) * 1.7;
-    const rough = Math.sin(x * 1.9 + z) * 0.16 + Math.sin(x * 3.7 - z * 2.3) * 0.1 + Math.sin(z * 4.1 + x * 0.7) * 0.08;
-    return (hill + 0.9 + rough) * (1 - smooth(0.72, 1.02, r)) - 0.35;
+  /** What the water reflects. */
+  const solid = new Group();
+  rig.world.add(solid);
+  const mooring = createMooring();
+  const canoe = mooring.body;
+  const mirror = new WebGLRenderTarget(1, 1, { type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter });
+  const below = new PerspectiveCamera();
+  below.matrixAutoUpdate = below.matrixWorldAutoUpdate = false;
+  const flip = new Matrix4();
+  const turned = new Matrix4();
+  const oldClear = new Color();
+
+  const casting = { value: 0 };
+  const shadow: { value: DepthTexture | null } = { value: null };
+  const shadowFrom = { value: new Matrix4() };
+  const sun = new OrthographicCamera(-SHADOW_REACH, SHADOW_REACH, SHADOW_REACH, -SHADOW_REACH, 5, 125);
+  let shade: WebGLRenderTarget | null = null;
+  /** Stands in for it while it is being drawn: it can't be read then. */
+  let blank: WebGLRenderTarget | null = null;
+  let pane: Mesh | null = null;
+  let stir: Stir | null = null;
+  /** Everything alive, or that you can set going. Made with the rest. */
+  let life: {
+    birds: Birds; palms: ReturnType<typeof createPalms>; crabs: ReturnType<typeof createCrabs>; dolphins: ReturnType<typeof createDolphins>;
+    fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; falls: ReturnType<typeof createFalls>; spray: Spray;
+  } | null = null;
+  const pickable: Pickable[] = [];
+  const picker = createPicker(rig, () => pane, canoe, pickable);
+  const [blaze, lantern, shaking, tall] = [{ value: 0 }, { value: 1 }, { value: new Vector3() }, { value: 1 }];
+  const forward = new Vector3(0, 0, -1);
+  const spotted = new Vector3();
+  let voice: Voice<ReturnType<typeof createIslandEngine>> | null = null;
+  /** Half the width of sea in view at the glass, and how near to you it comes. */
+  let view = { half: 15, near: 0 };
+  /** What a hand has hold of, and where it last was. */
+  let held: { thing: "water" | "canoe" | "window" | "sky" | "falls"; at: { x: number; y: number }; x: number; z: number; along: number } | null = null;
+  let stirring = 0;
+  let stirAt = 0;
+  let spot = 0;
+  const dip = { value: 0 };
+  const someone = { value: new Vector3(2, 0, 0) };
+  let dipped = Infinity;
+  let visited = Infinity;
+  /** From left to right across the view, for the ear. */
+  const sideOf = (x: number, z: number): number => {
+    if (!ctx) return 0;
+    spotted.set(x, SEA_Y, z).applyMatrix4(rig.world.matrixWorld).sub(ctx.camera.position);
+    return clamp((spotted.x / Math.max(Math.abs(spotted.z), 5)) * 3.2, -0.9, 0.9);
+  };
+  /** Quieter the further off it is. */
+  const loudAt = (at: { x: number; z: number }): number => clamp(75 / Math.max(Math.hypot(at.x - rig.eye.x, at.z - rig.eye.z), 1), 0.15, 1.5);
+  /** Fingers on a phone cover more of the scene. */
+  const reach = (): number => (view.near > 25 ? 0.95 : 0.5);
+
+  const splash = (x: number, z: number, strength = 1): void => {
+    const grown = stir?.reachTo(x, z, Math.hypot(x - rig.eye.x, z - rig.eye.z)) ?? 1;
+    stir?.add({ x0: x, z0: z, x1: x, z1: z, reach: reach() * grown, push: 0.30 * strength * Math.min(grown, 2.5), light: 0.8 * strength });
+    life?.spray.splash({ x, y: SEA_Y, z }, 0.32 * strength * Math.min(grown, 3), 7);
+    voice?.playing?.splash(sideOf(x, z), strength * Math.min(loudAt({ x, z }) * grown, 1));
+  };
+  /** Something heavy going in or coming out. It doesn't take the ripples away from your hand. */
+  const plunge = (at: Vector3, strength: number): void => {
+    if (!stir || !life) return;
+    if (!stir.busy || stir.covers(at.x, at.z)) {
+      const grown = stir.reachTo(at.x, at.z, at.distanceTo(rig.eye));
+      stir.add({ x0: at.x, z0: at.z, x1: at.x, z1: at.z, reach: 0.9 * Math.max(grown, 1), push: 0.34 * strength, light: 0.7 * strength });
+    }
+    life.spray.splash({ x: at.x, y: SEA_Y, z: at.z }, strength, 20);
+  };
+  const startle = (at: Vector3, reachOut = 1): void => {
+    const count = life?.birds.startle(at, reachOut) ?? 0;
+    if (count) voice?.playing?.flutter(sideOf(at.x, at.z), count, loudAt(at));
+  };
+  const shakePalm = (which: number): void => {
+    const crown = CROWNS[which];
+    if (!life || !crown) return;
+    life.palms.rustle(crown.x, crown.z, 1);
+    life.palms.drop(which);
+    if (Math.random() < 0.4) life.palms.drop(which);
+    voice?.playing?.rustle(sideOf(crown.x, crown.z), loudAt(crown));
+    startle(crown, 0.7);
+  };
+  const scare = (x: number, z: number, far: number): void => {
+    if (life?.crabs.scare(x, z, far)) voice?.playing?.skitter(sideOf(x, z), loudAt({ x, z }));
+  };
+  const leap = (near: Vector3): boolean => {
+    if (!life?.dolphins.leap(near, rig.eye)) return false;
+    voice?.playing?.whistle(sideOf(near.x, near.z), loudAt(near));
+    return true;
+  };
+  /** Brings them up wherever there is open water in view, the nearer the better. */
+  const callDolphins = (): void => {
+    if (!ctx) return;
+    const spots: Vector3[] = [];
+    for (let i = 0; i < 40; i++) {
+      const { hit, place, at } = picker.look((Math.random() - 0.5) * 1.8, -0.03 - 0.4 * Math.random(), ctx.camera);
+      if (place === "sea" && at && (!hit || hit.thing === "water") && at.distanceTo(rig.eye) > DOLPHINS_FROM && land(at.x, at.z) < DOLPHINS_DEEP) spots.push(at.clone());
+    }
+    spots.sort((a, b) => a.distanceTo(rig.eye) - b.distanceTo(rig.eye)).some(leap);
+  };
+  const lightFire = (): void => {
+    if (life) voice?.playing?.fire(sideOf(FIRE_AT.x, FIRE_AT.z), life.fire.toggle());
+  };
+  const switchLantern = (): void => {
+    life?.lamp.toggle();
+    voice?.playing?.click(sideOf(LANTERN_AT.x, LANTERN_AT.z));
+  };
+  const wish = (toward: Vector3): void => {
+    if (!life || hours.star.value < 0.12) return;
+    toward.y = Math.max(toward.y, 0.05);
+    life.star.fall(toward.normalize());
+    voice?.playing?.shimmer(clamp(toward.dot(forward.clone().cross(new Vector3(0, 1, 0))) * 3, -0.8, 0.8));
+  };
+  const partFalls = (at: Vector3, seconds?: number): void => {
+    life?.falls.part(at, seconds);
+    voice?.playing?.splash(sideOf(at.x, at.z), 0.7);
+  };
+  /** Things that answer to one touch. Dragging on from them moves you round. */
+  const greet = ({ thing, at, which }: Hit): void => {
+    if (!life) return;
+    if (thing === "birds") startle(life.birds.where(which));
+    else if (thing === "palm") shakePalm(which);
+    else if (thing === "crab") scare(at.x, at.z, 3.2);
+    else if (thing === "fire") lightFire();
+    else if (thing === "lantern") switchLantern();
+    else if (thing === "falls") partFalls(at);
+  };
+  const knock = (): void => {
+    if (dipped < 0.4) return;
+    dipped = 0;
+    if (visited > VISIT_SECONDS) visited = 0;
+    voice?.playing?.knock(sideOf(LIGHT_AT.x, LIGHT_AT.z));
+  };
+  const nudge = (x: number, z: number, along: number): void => {
+    mooring.shove(x, z, along);
+    voice?.playing?.thump(sideOf(canoe.position.x, canoe.position.z), clamp(Math.hypot(x, z) / 1.6, 0.3, 1));
+  };
+  /** The hull pushes water aside as it goes. */
+  const wake = (dt: number): void => {
+    const { speed } = mooring;
+    if (!stir || speed < 0.12 || dt <= 0) return;
+    if (!stir.busy) stir.reachTo(canoe.position.x, canoe.position.z, canoe.position.distanceTo(rig.eye));
+    const push = Math.min(speed * 0.028, 0.07);
+    for (const k of [-0.62, 0.05, 0.62]) {
+      const x = canoe.position.x + Math.sin(canoe.rotation.y) * HALF_LONG * k;
+      const z = canoe.position.z + Math.cos(canoe.rotation.y) * HALF_LONG * k;
+      stir.add({ x0: x, z0: z, x1: x, z1: z, reach: 1.0, push, light: push * 0.7 });
+    }
+  };
+  /** The light behind the curtain, and who comes to see. */
+  const answer = (dt: number): void => {
+    dipped += dt;
+    visited += dt;
+    const back = clamp(dipped / DIP_SECONDS, 0, 1);
+    dip.value = back >= 1 ? 0 : smooth(0, 0.08, back) * (1 - smooth(0.42, 1, back)) * (0.82 + 0.18 * Math.sin(dipped * 41));
+    glow.value = lerp(glow.value, -0.55, dip.value);
+    // In from the right, a look out past the curtain, and away to the left.
+    const t = visited - 0.5;
+    const x = t < 1.5 ? lerp(0.95, 0.36, smooth(0, 1.4, t)) : lerp(0.36, -1.05, smooth(3.0, 4.6, t));
+    someone.value.set(x + 0.012 * Math.sin(visited * 2.1), smooth(1.2, 1.7, t) * (1 - smooth(2.7, 3.2, t)), visited > VISIT_SECONDS ? 0 : 1);
+  };
+  let frame = 0;
+  let shadedAt = -1;
+
+  const build = async (context: AppContext): Promise<void> => {
+    const shared = { uNoise: NOISE_MAP, uTime: clock, uGlow: glow, uLooker: looker, uShadow: shadow, uShadowFrom: shadowFrom, uCasting: casting, uGlass: rig.glass, uBlaze: blaze, uLantern: lantern, uShake: shaking, ...hours.uniforms };
+    const shadowSize = context.software ? 512 : IS_TOUCH ? 1024 : 2048;
+    const depthOnly = (size: number): WebGLRenderTarget => {
+      const target = new WebGLRenderTarget(size, size);
+      target.depthTexture = new DepthTexture(size, size);
+      target.depthTexture.compareFunction = LessEqualCompare;
+      target.depthTexture.minFilter = target.depthTexture.magFilter = LinearFilter;
+      context.renderer.initRenderTarget(target);
+      return target;
+    };
+    shade = depthOnly(shadowSize);
+    blank = depthOnly(1);
+    shadow.value = shade.depthTexture;
+    const waves = await makeWaves(breathe);
+    const landMap = await makeLandMap(breathe);
+    textures.push(waves, landMap);
+    stir = createStir(landMap, context.software);
+    stir.fit(view.half, view.near);
+    await context.warm(stir.sheet);
+    const uniforms = {
+      ...shared, ...screenUniforms(rig, context.camera), uScreen: screen,
+      uWaves: { value: waves }, uLand: { value: landMap }, uMirror: { value: mirror.texture },
+      ...stir.uniforms,
+    };
+    const add = (mesh: Mesh | Points, to: Object3D): void => {
+      geometries.push(mesh.geometry);
+      materials.push(mesh.material as Material);
+      to.add(mesh);
+    };
+    const horizon = new Mesh(new PlaneGeometry(2, 2), createHorizon(uniforms));
+    horizon.frustumCulled = false;
+    horizon.renderOrder = -1000;
+    add(horizon, rig.world);
+    const far = createFarLights({ ...shared, uEye: { value: rig.eye }, uRatio: ratio });
+    const lights = new Points(far.geometry, far.material);
+    lights.frustumCulled = false;
+    add(lights, rig.world);
+
+    const above = createFlare({ uGlow: glow, uRatio: ratio, uFlare: flare });
+    const beacon = new Points(above.geometry, above.material);
+    beacon.renderOrder = 900;
+    beacon.frustumCulled = false;
+    add(beacon, rig.world);
+
+    const surface = createSurface(shared, new Matrix4());
+    const ground = new Mesh(await buildIsland(breathe, context.software), surface);
+    // The far islands are always in it, so it is never out of sight.
+    ground.frustumCulled = false;
+    add(ground, solid);
+    for (const plants of await plantIsland(surface, context.software, breathe)) {
+      add(plants, solid);
+      planted.push(plants);
+    }
+    add(createGulls(shared), rig.world);
+    add(createFireflies({ ...shared, uRatio: ratio }), rig.world);
+    await breathe();
+    canoe.add(new Mesh(buildCanoe(), createSurface(shared, canoe.matrix)));
+    const hull = canoe.children[0] as Mesh;
+    geometries.push(hull.geometry);
+    materials.push(hull.material as Material);
+    solid.add(canoe);
+    const rope = new Mesh(mooring.rope, surface);
+    rope.frustumCulled = false;
+    add(rope, solid);
+
+    await breathe();
+    const air = { ...uniforms, uRatio: ratio, uTall: tall };
+    const spray = createSpray(air);
+    add(spray.points, rig.world);
+    const birds = createBirds(surface);
+    await breathe();
+    const palms = createPalms(surface, shaking, {
+      land(at, hard, wet) {
+        if (wet) plunge(at, 0.35 + 0.4 * hard);
+        else for (let i = 0; i < 6; i++) spray.throw({ x: at.x, y: at.y - 0.1, z: at.z, vx: (Math.random() - 0.5) * 2.4, vy: 0.4 + 0.9 * Math.random(), vz: (Math.random() - 0.5) * 2.4, life: 0.8, size: 0.16 + 0.14 * Math.random(), weight: 0 });
+        if (wet) voice?.playing?.splash(sideOf(at.x, at.z), 0.8 * hard * loudAt(at));
+        else voice?.playing?.thud(sideOf(at.x, at.z), hard * loudAt(at));
+        if (hard > 0.3) {
+          scare(at.x, at.z, 2.5);
+          startle(at, 0.6);
+        }
+      },
+    });
+    const crabs = createCrabs(surface);
+    await breathe();
+    const dolphins = createDolphins(surface, (at, strength, leaving) => {
+      plunge(at, strength);
+      voice?.playing?.breach(sideOf(at.x, at.z), strength * Math.min(loudAt(at), 1), leaving);
+    });
+    const fire = createFire(air, spray);
+    const lamp = createLantern(lantern);
+    const star = createStar(air);
+    const falls = createFalls(air, spray);
+    for (const herd of [...birds.herds, palms.herd, crabs.herd, dolphins.herd]) {
+      add(herd, solid);
+      planted.push(herd);
+    }
+    for (const mesh of [fire.flames, star.mesh, ...falls.meshes]) add(mesh, rig.world);
+    pickable.push(birds, palms, crabs, fire, lamp, falls);
+    life = { birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
+    await breathe();
+
+    pane = new Mesh(new PlaneGeometry(PANE.width, PANE.height), createPane({ ...shared, uDip: dip, uSomeone: someone }));
+    pane.position.copy(LIGHT_AT);
+    pane.rotation.y = HOUSE_TURN;
+    pane.updateMatrix();
+    add(pane, solid);
   };
 
-  const build = (context: AppContext): void => {
-    const horizon = new ShaderMaterial({
-      uniforms: { ...screenUniforms(rig, context.camera), uNoise: NOISE_MAP, uTime: clock, uGlow: glow },
-      depthTest: false,
-      depthWrite: false,
-      vertexShader: SCREEN_VERTEX,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uEye;
-        uniform float uTime, uGlow;
-        varying vec3 vRay;
-        ${noise(4)}
-        ${SKY}
-        const vec3 LIGHT = ${vec(LIGHT_AT)};
-        const float SEA = ${SEA_Y.toFixed(2)};
-        float swell(vec2 p) {
-          float t = uTime;
-          return noise3(vec3(p * 0.16 + vec2(0.0, t * 0.10), t * 0.10)) * 1.5
-            + noise3(vec3(p * vec2(0.42, 0.62) + vec2(t * 0.10, t * 0.2), t * 0.22)) * 0.55
-            + noise3(vec3(p * vec2(1.3, 1.9) - vec2(t * 0.2, 0.0), t * 0.4)) * 0.16;
-        }
-        /** The island's outline, for its reflection. */
-        float outline(float x) {
-          x -= ${ISLAND.x.toFixed(1)};
-          return (exp(-pow((x + 5.0) / 5.2, 2.0)) * 4.6 + exp(-pow((x - 4.0) / 7.0, 2.0)) * 1.7 + 0.7) * (1.0 - smoothstep(10.5, 15.0, abs(x)));
-        }
-        void main() {
-          vec3 dir = normalize(vRay);
-          vec3 color;
-          if (dir.y > -0.0004) {
-            color = sky(dir, true);
-          } else {
-            float far = (uEye.y - SEA) / -dir.y;
-            vec3 p = uEye + dir * far;
-            // Waves too small to see from here would only shimmer.
-            float seen = 1.0 / (1.0 + far * far * 0.0000035);
-            float e = 0.12 + far * 0.0016;
-            float here = swell(p.xz);
-            vec2 slope = vec2(swell(p.xz + vec2(e, 0.0)) - here, swell(p.xz + vec2(0.0, e)) - here) / e;
-            vec3 up = normalize(vec3(-slope.x * 0.34 * seen, 1.0, -slope.y * 0.34 * seen));
-            vec3 bounce = reflect(dir, up);
-            bounce.y = abs(bounce.y);
-            float facing = max(dot(up, -dir), 0.0);
-            float shine = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-            vec3 mirrored = sky(bounce, false);
-            float reach = (${ISLAND.z.toFixed(1)} - p.z) / min(bounce.z, -0.001);
-            vec3 hit = p + bounce * reach;
-            if (reach > 0.0) mirrored = mix(mirrored, vec3(0.004, 0.005, 0.009), 1.0 - smoothstep(-0.3, 0.3, hit.y - SEA - outline(hit.x)));
-            color = vec3(0.0018, 0.0052, 0.0105) + mirrored * shine;
-            // The window's path across the water.
-            vec3 to = LIGHT - p;
-            float path = pow(max(dot(bounce, normalize(to)), 0.0), 260.0);
-            color += vec3(1.0, 0.46, 0.14) * path * (0.25 + 0.75 * uGlow) * 2.2 * min(shine * 6.0, 0.5) * smoothstep(ISLAND_FRONT, ISLAND_FRONT + 3.0, p.z);
-            vec3 haze = sky(normalize(vec3(dir.x, 0.012, dir.z)), false);
-            // Haze gathers towards the horizon; straight down the sea stays dark.
-            float murk = 1.0 - exp(-far * 0.00055);
-            color = mix(color, vec3(0.010, 0.014, 0.030), murk * 0.6);
-            color = mix(color, haze, murk * pow(1.0 + dir.y, 7.0));
-          }
-          // From high up the window is smaller than a pixel, but you can still see it.
-          vec3 there = LIGHT - uEye;
-          float away = length(there);
-          float off = length(cross(dir, there / away)) * 60.0;
-          float beacon = exp(-off * off * 90.0) * 5.0 + 0.30 * exp(-off * 4.0) + 0.05 * exp(-off * 0.9);
-          color += vec3(1.0, 0.50, 0.18) * beacon * (0.35 + 0.65 * uGlow) * smoothstep(110.0, 330.0, away) * step(0.0, dot(dir, there));
-          gl_FragColor = vec4(color, 1.0);
-        }`.replaceAll("ISLAND_FRONT", (ISLAND.z + 4).toFixed(1)),
-    });
-    const screen = new Mesh(new PlaneGeometry(2, 2), horizon);
-    screen.frustumCulled = false;
-    screen.renderOrder = -1000;
-    rig.world.add(screen);
-    materials.push(horizon);
-    geometries.push(screen.geometry);
+  /** Draws only the plants that show: not those behind the hill from in front, nor `coarse`ly, the grass. */
+  const showPlants = (coarse: boolean): void => {
+    const { x, y, z } = rig.eye;
+    const inFront = way === 1 && y - SEA_Y < 18 && z + 53 > 2.5 * Math.abs(x + 14) && z > -20;
+    for (const plants of planted) {
+      const { behind = false, fine = false, far = false } = plants.userData as { behind?: boolean; fine?: boolean; far?: boolean };
+      plants.visible = !(inFront && (behind || (far && (coarse || ctx?.software)))) && !(fine && coarse);
+    }
+  };
 
-    const surface = (color: number): ShaderMaterial => {
-      const material = new ShaderMaterial({
-        side: DoubleSide,
-        uniforms: { uColor: { value: new Color(color) }, uGlow: glow, uNoise: NOISE_MAP },
-        vertexShader: /* glsl */ `
-          varying vec3 vPlace;
-          varying float vAway;
-          uniform mat4 uPlace;
-          void main() {
-            vPlace = (uPlace * vec4(position, 1.0)).xyz;
-            vec4 view = modelViewMatrix * vec4(position, 1.0);
-            vAway = length(view.xyz);
-            gl_Position = projectionMatrix * view;
-          }`,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uColor;
-          uniform float uGlow;
-          varying vec3 vPlace;
-          varying float vAway;
-          ${noise(3)}
-          void main() {
-            if (vPlace.y < ${SEA_Y.toFixed(2)}) discard;
-            vec3 across = dFdx(vPlace), down = dFdy(vPlace);
-            vec3 normal = normalize(cross(across, down));
-            if (normal.z < 0.0) normal = -normal;
-            float grain = 0.55 + 0.9 * fbm(vPlace * 2.6);
-            vec3 light = vec3(0.045, 0.060, 0.115) * (0.45 + 0.55 * normal.y);
-            light += vec3(0.42, 0.15, 0.06) * pow(1.0 - abs(normal.z), 2.0) * (0.4 + 0.6 * step(0.0, -normal.x)) * 0.6;
-            vec3 to = ${vec(LIGHT_AT.clone().add(new Vector3(0, 0, 1.2)))} - vPlace;
-            float near = length(to);
-            light += vec3(1.0, 0.46, 0.15) * (0.4 + 0.6 * uGlow) * 1.7 * max(dot(normal, to / near) * 0.7 + 0.3, 0.0) / (1.0 + near * near * 0.55);
-            vec3 color = uColor * light * grain;
-            color = mix(color, vec3(0.005, 0.007, 0.016), 1.0 - exp(-vAway * 0.0012));
-            gl_FragColor = vec4(color, 1.0);
-          }`,
-      });
-      material.uniforms.uPlace = { value: null };
-      materials.push(material);
-      return material;
-    };
-    const place = (geometry: BufferGeometry, material: ShaderMaterial, x: number, y: number, z: number, turn = 0): Mesh => {
-      // One material each, so each knows where it stands whatever the camera is doing.
-      const own = material.clone();
-      own.uniforms.uGlow = glow;
-      own.uniforms.uNoise = NOISE_MAP;
-      const mesh = new Mesh(geometry, own);
-      mesh.position.set(x, y, z);
-      mesh.rotation.y = turn;
-      mesh.updateMatrix();
-      own.uniforms.uPlace = { value: mesh.matrix };
-      materials.push(own);
-      if (!geometries.includes(geometry)) geometries.push(geometry);
-      rig.world.add(mesh);
-      return mesh;
-    };
+  /** Draws the island as the sun sees it, for the shadows. */
+  const castShadows = ({ renderer, software }: AppContext): void => {
+    frame++;
+    // The trees sway slowly enough for every third frame.
+    if (!shade || !pane || (software ? Math.abs(shadedAt - hour) < 0.3 : frame % 3 && Math.abs(shadedAt - hour) < 0.004)) return;
+    shadedAt = hour;
+    sun.position.copy(SHADOW_CENTRE).addScaledVector(hours.keyDir, 65);
+    sun.lookAt(SHADOW_CENTRE);
+    sun.updateMatrixWorld();
+    shadowFrom.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
+    const before = renderer.getRenderTarget();
+    casting.value = 1;
+    shadow.value = blank!.depthTexture;
+    pane.visible = false;
+    renderer.setRenderTarget(shade);
+    renderer.render(solid, sun);
+    renderer.setRenderTarget(before);
+    pane.visible = true;
+    shadow.value = shade.depthTexture;
+    casting.value = 0;
+  };
 
-    const rock = surface(0x8a7f70);
-    const leaf = surface(0x6d8266);
-    const wall = surface(0xb9a58c);
+  /** Draws the island upside down, as the still water would show it. */
+  const reflect = ({ renderer, camera, software }: AppContext): void => {
+    screen.value.set(drawn.width, drawn.height);
+    tall.value = drawn.height;
+    ratio.value = drawn.ratio;
+    // With no graphics card, every other frame has to do.
+    if (software && frame % 2 && mirror.width > 1) return;
+    const shrink = software ? 4 : MIRROR_SHRINK;
+    const [width, height] = [Math.ceil(screen.value.x / shrink), Math.ceil(screen.value.y / shrink)];
+    if (mirror.width !== width || mirror.height !== height) mirror.setSize(width, height);
 
-    const ground = new PlaneGeometry(ISLAND.width * 2.1, ISLAND.depth * 2.1, 110, 70).rotateX(-Math.PI / 2);
-    const at = ground.getAttribute("position");
-    for (let i = 0; i < at.count; i++) at.setY(i, land(at.getX(i), at.getZ(i)));
-    place(ground, rock, ISLAND.x, SEA_Y, ISLAND.z);
+    // There and back through the rig, turned over at the water in between.
+    flip.makeScale(1, -1, 1).setPosition(0, 2 * SEA_Y, 0);
+    turned.copy(rig.world.matrixWorld).multiply(flip).multiply(rig.inverse);
+    camera.updateMatrixWorld();
+    below.matrixWorld.multiplyMatrices(turned, camera.matrixWorld);
+    below.matrixWorldInverse.copy(below.matrixWorld).invert();
+    below.projectionMatrix.copy(camera.projectionMatrix);
+    below.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    looker.value.copy(rig.eye);
+    looker.value.y = 2 * SEA_Y - looker.value.y;
 
-    // The house, with one window lit.
-    const hut = { x: LIGHT_AT.x, z: LIGHT_AT.z - 1.02 };
-    place(new BoxGeometry(2.7, 2.2, 2), wall, hut.x + 0.35, LIGHT_AT.y - 0.25, hut.z);
-    place(new ConeGeometry(2.15, 1.15, 4, 1).rotateY(Math.PI / 4), rock, hut.x + 0.35, LIGHT_AT.y + 1.4, hut.z);
-    const pane = new ShaderMaterial({
-      uniforms: { uGlow: glow },
-      vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: /* glsl */ `
-        uniform float uGlow;
-        varying vec2 vUv;
-        void main() {
-          vec2 bar = abs(vUv - 0.5);
-          float frame = step(0.035, bar.x) * step(0.04, bar.y);
-          gl_FragColor = vec4(vec3(1.0, 0.52, 0.19) * (0.12 + frame * (1.1 + 1.5 * uGlow) * (0.75 + 0.5 * vUv.y)), 1.0);
-        }`,
-    });
-    materials.push(pane);
-    const window = new Mesh(new PlaneGeometry(0.62, 0.78), pane);
-    window.position.set(LIGHT_AT.x, LIGHT_AT.y, LIGHT_AT.z);
-    geometries.push(window.geometry);
-    rig.world.add(window);
-
-    // Palms: a leaning trunk and drooping fronds.
-    const palm = (tall: number, lean: number): BufferGeometry => {
-      const points: number[] = [];
-      const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
-        for (const p of [a, b, c, a, c, d]) points.push(p.x, p.y, p.z);
-      };
-      const spine = (k: number): Vector3 => new Vector3(lean * k * k, tall * k, 0);
-      for (let i = 0; i < 7; i++) {
-        const [a, b] = [spine(i / 7), spine((i + 1) / 7)];
-        const [wa, wb] = [0.13 - 0.008 * i, 0.12 - 0.008 * i];
-        quad(a.clone().setX(a.x - wa), a.clone().setX(a.x + wa), b.clone().setX(b.x + wb), b.clone().setX(b.x - wb));
-      }
-      const top = spine(1);
-      for (let f = 0; f < 11; f++) {
-        const turn = (f / 11) * Math.PI * 2 + 0.3;
-        const long = tall * (0.36 + 0.09 * Math.sin(f * 4.7));
-        const out = new Vector3(Math.cos(turn), 0, Math.sin(turn) * 0.8);
-        const side = new Vector3(-out.z, 0, out.x);
-        const along = (k: number): Vector3 => top.clone().addScaledVector(out, long * k).add(new Vector3(0, long * (0.55 * k - 1.05 * k * k), 0));
-        for (let i = 0; i < 5; i++) {
-          const [k0, k1] = [i / 5, (i + 1) / 5];
-          const width = (k: number): number => 0.24 * Math.sin(Math.min(k * 1.05 + 0.12, 1) * Math.PI) * (long / 1.6);
-          for (const s of [-1, 1]) {
-            const edge = (k: number): Vector3 => along(k).addScaledVector(side, s * width(k)).add(new Vector3(0, -width(k) * 0.9, 0));
-            quad(along(k0), along(k1), edge(k1), edge(k0));
-          }
-        }
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
-      return geometry;
-    };
-    const palms: Array<[number, number, number, number, number]> = [
-      [-2.6, 1.2, 4.9, 1.2, 0.2], [-1.2, -1, 4.1, -0.6, 1.1], [7.6, 1, 4.4, 1.3, 0.1], [9.2, -0.5, 3.4, 1.2, 0.4], [-9.4, 1.5, 3.1, -1.1, 0.3],
-    ];
-    for (const [x, z, tall, lean, turn] of palms) place(palm(tall, lean), leaf, ISLAND.x + x, SEA_Y + land(x, z) - 0.15, ISLAND.z + z, turn);
+    const before = renderer.getRenderTarget();
+    renderer.getClearColor(oldClear);
+    const oldAlpha = renderer.getClearAlpha();
+    renderer.setClearColor(0x000000, 0);
+    renderer.setRenderTarget(mirror);
+    renderer.render(solid, below);
+    renderer.setRenderTarget(before);
+    renderer.setClearColor(oldClear, oldAlpha);
+    looker.value.copy(rig.eye);
   };
 
   let way = 0;
@@ -263,10 +463,12 @@ export const createIslandWorld = (): IslandWorld => {
   return {
     root: rig.root,
 
-    init(context) {
+    async init(context) {
       ctx = context;
-      build(context);
-      context.setBloom(spaceBloomProfile);
+      await build(context);
+      if (!ctx) return;
+      voice = context.audio.add(createIslandEngine);
+      voice.rest(true);
       context.scene.add(rig.root);
     },
     arrive(to, by) {
@@ -276,19 +478,228 @@ export const createIslandWorld = (): IslandWorld => {
     update(dt) {
       clock.value += dt;
       glow.value = blink(clock.value);
-      if (ctx) rig.place(way, ctx.camera, shake);
+      if (way === 1 && chosen === null) {
+        stayed += dt;
+        wanted = lerp(ARRIVE_AT, LINGER_AT, clamp(stayed / SINK_SECONDS, 0, 1));
+      }
+      hour += (wanted - hour) * (1 - Math.exp(-dt / FOLLOW_TAU));
+      // Up by the clouds it is always dusk; the hour turns as you fall.
+      const dusk = CLOUD_HOUR + 24 * Math.round((hour - CLOUD_HOUR) / 24);
+      hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)));
+      dial.set(wanted);
+      dial.show(way === 1 && rig.root.visible);
+      flare.value = smooth(0.52, 0.60, way) * (1 - smooth(0.72, 0.90, way));
+      if (!ctx) return;
+      answer(dt);
+      mooring.update(dt, clock.value);
+      if (mooring.tug > 0) voice?.playing?.creak(sideOf(canoe.position.x, canoe.position.z), mooring.tug);
+      around.update(dt);
+      rig.place(way, ctx.camera, shake, around.seen);
+      if (!rig.root.visible) return;
+      forward.set(0, 0, -1).transformDirection(rig.inverse);
+      const fallsNear = smooth(-108, -48, -FALLS_FOOT.distanceTo(rig.eye));
+      if (life) {
+        const time = clock.value;
+        const clockHour = ((hour % 24) + 24) % 24;
+        life.birds.update(dt, time, hours.uniforms.uLamp.value * (1 - hours.day), rig.eye);
+        life.palms.update(dt, time);
+        life.crabs.update(dt, time);
+        if (life.dolphins.update(dt) && way === 1) callDolphins();
+        life.fire.update(dt, time, clockHour);
+        life.lamp.update(dt);
+        life.star.update(dt, way === 1 ? hours.star.value : 0, forward);
+        life.falls.update(dt, fallsNear);
+      }
+      wake(dt);
+      stir?.update(dt, ctx.renderer);
+      stirring *= Math.exp(-dt / 0.12);
+      const { x: headX, z: headZ } = ctx.camera.position;
+      voice?.playing?.update(dt, {
+        near: smooth(0.7, 1, way),
+        hour: ((hour % 24) + 24) % 24,
+        lean: 1 - smooth(38, 61, headZ),
+        side: clamp(headX / 14, -1, 1),
+        gust: 0.55 + 0.45 * Math.sin(clock.value * 0.31),
+        stir: Math.min(stirring, 1),
+        stirAt,
+        fire: Math.min(blaze.value, 1) * Math.min(loudAt(FIRE_AT), 1.2),
+        fireAt: sideOf(FIRE_AT.x, FIRE_AT.z),
+        falls: fallsNear,
+        fallsAt: sideOf(FALLS.x, FALLS.lip),
+      });
+      // From up by the clouds the island is further off than anything in space.
+      seeAsFarAs(ctx.camera, SIGHT_CM);
+      // Broad daylight shouldn't glow all over, only the sun and what glitters.
+      ctx.setBloom({
+        strength: lerp(spaceBloomProfile.strength, 0.38, hours.day),
+        radius: spaceBloomProfile.radius,
+        threshold: lerp(spaceBloomProfile.threshold, 1.9, hours.day),
+      });
+      // Film grain and dark corners suit space. On a bright sky they are only dirt.
+      ctx.setGrade({ ...defaultGradeProfile, grain: lerp(defaultGradeProfile.grain, 0.004, smooth(0.47, 0.62, way)), vignette: lerp(defaultGradeProfile.vignette, lerp(0.42, 0.2, hours.day), smooth(0.47, 0.62, way)) });
+      showPlants(true);
+      castShadows(ctx);
+      reflect(ctx);
+      showPlants(false);
     },
     sleep(asleep) {
       rig.root.visible = !asleep;
+      voice?.rest(asleep);
+      if (asleep) held = null;
+      if (!asleep) return;
+      around.reset();
+      dial.show(false);
+      ctx?.setBloom(spaceBloomProfile);
+      ctx?.setGrade(null);
+    },
+    turn(by) {
+      choose(wanted + by);
+    },
+    skip(to) {
+      const day = Math.floor(wanted / 24) * 24;
+      const all = [-24, 0, 24].flatMap((other) => STOPS.map((stop) => day + other + stop));
+      choose(to > 0 ? all.find((stop) => stop > wanted + 0.05)! : all.reverse().find((stop) => stop < wanted - 0.05)!);
+    },
+    home() {
+      around.home();
+      choose(ARRIVE_AT + 24 * Math.round((wanted - ARRIVE_AT) / 24));
+    },
+    swing: around.swing,
+    get zoom() {
+      return around.zoom;
+    },
+    comeCloser(zoom, at) {
+      around.comeCloser(zoom, at && ctx ? picker.look(at.x, at.y, ctx.camera).at : null);
+    },
+    get moving() {
+      const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy);
+      return lively || around.moving || (stir?.busy ?? false) || mooring.speed > 0.05 || visited < VISIT_SECONDS;
+    },
+    over(x, y) {
+      if (!ctx) return { thing: null, place: "sky" };
+      const { hit, place } = picker.look(x, y, ctx.camera);
+      return { thing: hit?.thing ?? null, place };
+    },
+    press(x, y) {
+      if (!ctx) return "sky";
+      const { hit, place } = picker.look(x, y, ctx.camera);
+      held = null;
+      if (!hit) {
+        if (place === "sky") held = { thing: "sky", at: { x, y }, x: 0, z: 0, along: 0 };
+        return place === "sky" ? "sky" : "island";
+      }
+      const { thing, at } = hit;
+      if (thing !== "water" && thing !== "canoe" && thing !== "window") {
+        greet(hit);
+        if (thing === "falls") {
+          // Kept in the water for as long as you hold it there.
+          held = { thing, at: { x, y }, x: at.x, z: at.z, along: 0 };
+          life?.falls.hold(true);
+          return "thing";
+        }
+        return "island";
+      }
+      const along = clamp((at.x - canoe.position.x) * Math.sin(canoe.rotation.y) + (at.z - canoe.position.z) * Math.cos(canoe.rotation.y), -HALF_LONG, HALF_LONG);
+      held = { thing, at: { x, y }, x: at.x, z: at.z, along };
+      if (thing === "water") {
+        splash(at.x, at.z);
+        if (at.distanceTo(rig.eye) > DOLPHINS_FROM && land(at.x, at.z) < DOLPHINS_DEEP) leap(at);
+      }
+      else if (thing === "window") knock();
+      // A touch alone sets it rocking, away from you.
+      else nudge(-0.25 * Math.sign(at.x - canoe.position.x || 1), -0.75, along);
+      return "thing";
+    },
+    drag(x, y) {
+      if (!ctx || !held || held.thing === "window" || held.thing === "sky") return;
+      if (held.thing === "falls") {
+        const { hit } = picker.look(x, y, ctx.camera);
+        if (hit?.thing !== "falls") return;
+        const quick = clamp(Math.hypot(x - held.at.x, y - held.at.y) * 12, 0, 1);
+        life?.falls.part(hit.at);
+        stirring = Math.max(stirring, 0.3 + 0.7 * quick);
+        stirAt = sideOf(hit.at.x, hit.at.z);
+        held.at = { x, y };
+        return;
+      }
+      const at = picker.follow(x, y, ctx.camera, held.thing === "canoe" ? 0.6 : 0);
+      if (!at) return;
+      const far = Math.hypot(at.x - held.x, at.z - held.z);
+      if (held.thing === "canoe") {
+        // Only once it is really pulled, so a tap stays a nudge.
+        if (far > 0.5) mooring.hold(held.along, at.x, at.z);
+        return;
+      }
+      const grown = stir?.reachTo(at.x, at.z, at.distanceTo(rig.eye)) ?? 1;
+      if (far < 0.04 * grown) return;
+      const quick = clamp(far / (0.6 * grown), 0, 1);
+      stir?.add({ x0: held.x, z0: held.z, x1: at.x, z1: at.z, reach: reach() * grown, push: (0.05 + 0.10 * quick) * Math.min(grown, 2.5), light: 0.10 + 0.22 * quick });
+      stirring = Math.max(stirring, 0.25 + 0.75 * quick);
+      stirAt = sideOf(at.x, at.z);
+      if (quick > 0.5 && Math.random() < 0.5) life?.spray.splash({ x: at.x, y: SEA_Y, z: at.z }, 0.16 * grown, 2);
+      held.x = at.x;
+      held.z = at.z;
+    },
+    release(still) {
+      // A tap on the night sky.
+      if (still && held?.thing === "sky" && ctx) wish(picker.way(held.at.x, held.at.y, ctx.camera));
+      held = null;
+      life?.falls.hold(false);
+      mooring.letGo();
+    },
+    touch(thing) {
+      if (thing === "window") knock();
+      else if (thing === "canoe") nudge(-0.9, -0.9, spot++ % 2 ? -2 : 2.4);
+      else if (!ctx || !life) return;
+      else if (thing === "dolphin") callDolphins();
+      else if (thing === "water") {
+        const jitter = (): number => (Math.random() - 0.5) * 0.12;
+        for (let i = 0; i < 14; i++) {
+          const [x, y] = STIR_SPOTS[spot++ % STIR_SPOTS.length]!;
+          const { place, at } = picker.look(x + jitter(), y + jitter() * 0.3, ctx.camera);
+          if (place === "sea" && at) return splash(at.x, at.z, 1.15);
+        }
+      } else if (thing === "birds") {
+        const at = life.birds.nearest(around.seen.focus);
+        if (at) startle(at, 1.2);
+      } else if (thing === "crab") {
+        const at = life.crabs.where(life.crabs.nearest(around.seen.focus));
+        scare(at.x, at.z, 3.2);
+      } else if (thing === "palm") {
+        // One of those in view, a different one each time.
+        const seen = CROWNS.map((crown, i) => ({ i, at: crown.clone().applyMatrix4(rig.world.matrixWorld).project(ctx!.camera) })).filter(({ at }) => Math.abs(at.x) < 0.95 && Math.abs(at.y) < 1.1 && at.z < 1);
+        if (seen.length) shakePalm(seen[spot++ % seen.length]!.i);
+      } else if (thing === "fire") lightFire();
+      else if (thing === "lantern") switchLantern();
+      else if (thing === "star") wish(picker.way((Math.random() - 0.5) * 1.1, 0.35 + 0.45 * Math.random(), ctx.camera));
+      else {
+        // The falls are round the back, so go there first.
+        const middle = new Vector3(FALLS.x, life.falls.middle, FALLS.lip - 1.5);
+        if (FALLS_FOOT.distanceTo(rig.eye) > 80 || forward.z < 0) around.visit(middle.setY(middle.y - 2), Math.PI, 0.02, 1.65);
+        else partFalls(middle.add(new Vector3((Math.random() - 0.5) * 1.2, (Math.random() - 0.3) * 2, 0)), 1.8);
+      }
     },
     resize(size) {
-      const screen = physicalScreenCm(size);
-      rig.fit(Math.max(screen.width, screen.height * 0.6) / DESIGN_WIDTH_CM);
+      const screenCm = physicalScreenCm(size);
+      const fit = Math.max(screenCm.width, screenCm.height * 0.6) / DESIGN_WIDTH_CM;
+      const eye = DEFAULT_HEAD_Z_CM / fit;
+      view = { half: screenCm.width / 2 / fit, near: eye + (SEA_Y * eye) / (screenCm.height / 2 / fit) };
+      stir?.fit(view.half, view.near);
+      rig.fit(fit);
     },
     dispose() {
-      rig.root.removeFromParent();
-      for (const item of [...geometries, ...materials]) item.dispose();
       ctx = null;
+      rig.root.removeFromParent();
+      for (const item of [...geometries, ...materials, ...textures]) item.dispose();
+      for (const plants of planted) plants.dispose();
+      mirror.dispose();
+      stir?.dispose();
+      voice?.dispose();
+      for (const target of [shade, blank]) {
+        target?.depthTexture?.dispose();
+        target?.dispose();
+      }
+      dial.dispose();
     },
   };
 };

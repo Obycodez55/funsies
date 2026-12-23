@@ -40,6 +40,8 @@ export interface Gestures {
   interrupted: boolean;
   /** While both hands pinch: zoom since they closed, 1 for none. */
   zoom: number | null;
+  /** And where the two are between them, and how far that has moved. */
+  middle: (Point & { stepX: number; stepY: number }) | null;
 }
 
 /**
@@ -157,6 +159,10 @@ export const createGestures = () => {
         carrying,
         interrupted,
         zoom,
+        middle: mode === "zoom" ? {
+          x: (first.point!.x + second.point!.x) / 2, y: (first.point!.y + second.point!.y) / 2,
+          stepX: (first.stepX + second.stepX) / 2, stepY: (first.stepY + second.stepY) / 2,
+        } : null,
       };
     },
   };

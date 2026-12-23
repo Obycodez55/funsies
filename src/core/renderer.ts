@@ -6,12 +6,14 @@ import {
   PerspectiveCamera,
   Scene,
   ShaderMaterial,
+  Vector2,
   WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { createBloom } from "./bloom";
 import { IS_TOUCH } from "../shared/device";
+import { drawn } from "../shared/drawn";
 import { defaultGradeProfile } from "../shared/postfx";
 import type { AppContext, ViewportSize } from "../shared/types";
 
@@ -22,6 +24,8 @@ const FinishShader = {
   uniforms: {
     tScene: { value: null },
     tBloom: { value: null },
+    uDot: { value: new Vector2(1, 1) },
+    uSharpen: { value: 0 },
     uBloom: { value: 0 },
     uTime: { value: 0 },
     uGrain: { value: 0.035 },
@@ -38,6 +42,8 @@ const FinishShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tScene;
     uniform sampler2D tBloom;
+    uniform vec2 uDot;
+    uniform float uSharpen;
     uniform float uBloom;
     uniform float uTime;
     uniform float uGrain;
@@ -49,8 +55,25 @@ const FinishShader = {
       return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
     }
 
+    // Bright light is squeezed first, so one hot pixel can't outweigh its neighbours.
+    vec3 squeezed(vec2 at) {
+      vec3 c = max(texture2D(tScene, at).rgb, 0.0);
+      return c / (1.0 + max(c.r, max(c.g, c.b)));
+    }
+
+    // Stretched to a denser screen the picture goes soft. This brings the edges
+    // back, never past what is already there, so nothing gets a halo.
+    vec3 sharp() {
+      vec3 c = squeezed(vUv);
+      vec3 n = squeezed(vUv + vec2(0.0, uDot.y)), s = squeezed(vUv - vec2(0.0, uDot.y));
+      vec3 e = squeezed(vUv + vec2(uDot.x, 0.0)), w = squeezed(vUv - vec2(uDot.x, 0.0));
+      vec3 low = min(c, min(min(n, s), min(e, w))), high = max(c, max(max(n, s), max(e, w)));
+      c = clamp(c + uSharpen * (4.0 * c - n - s - e - w), low, high);
+      return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.001);
+    }
+
     void main() {
-      gl_FragColor = vec4(texture2D(tScene, vUv).rgb, 1.0);
+      gl_FragColor = vec4(uSharpen > 0.0 ? sharp() : texture2D(tScene, vUv).rgb, 1.0);
       if (uBloom > 0.0) gl_FragColor.rgb += texture2D(tBloom, vUv).rgb;
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -81,6 +104,11 @@ const FinishShader = {
  */
 const MAX_PIXELS = IS_TOUCH ? 1_100_000 : 3_000_000;
 
+/** The most the finished picture is stretched to. That last step is cheap, so it can fill a dense screen. */
+const MAX_CANVAS_PIXELS = IS_TOUCH ? 2_200_000 : 6_000_000;
+/** How hard to sharpen a stretched picture. */
+const SHARPEN = 0.22;
+
 /**
  * What to give up, in order, once a screen's extra sharpness is gone: smooth
  * edges first, then detail, then glow. Shadows stay: turning them off would mean
@@ -95,6 +123,9 @@ const SAVINGS = [
 const MOST_SAVING = SAVINGS.length - 1;
 /** A frame this slow means a long way to go, so don't take it one step at a time. */
 const CRAWLING_SECONDS = 0.1;
+/** Steady for this long, try one step sharper again. Each time that fails, wait longer. */
+const RETRY_SECONDS = 4;
+const LONGEST_RETRY_SECONDS = 300;
 /** Give up waiting for materials after this long, and draw anyway. */
 const PREPARE_LIMIT_MS = 30_000;
 
@@ -273,15 +304,38 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   // Quality governor: start sharp, step down if the machine can't keep up.
   let maxDpr = 2;
   let slowTime = 0;
+  let steadyTime = 0;
+  let sinceRaised = Infinity;
+  let retryAfter = RETRY_SECONDS;
+  /** Far too weak to try again. */
+  let crawled = software;
   const governResolution = (dt: number): void => {
     if (dt <= 0 || pace < 30) return; // first frame, or nobody there
     // One long pause isn't a slow machine, so no single frame counts for much.
     slowTime = dt > 1.4 / pace ? slowTime + Math.min(dt, 0.4) : Math.max(0, slowTime - dt * 2);
+    // A busy moment, like the camera starting, shouldn't leave the picture soft for good.
+    const target = saving === MOST_SAVING ? Math.min(pace, 30) : pace;
+    steadyTime = dt < 1.25 / target ? steadyTime + dt : Math.max(0, steadyTime - dt * 4);
+    sinceRaised += dt;
+    if (sinceRaised > 30 && sinceRaised < 1e6) {
+      retryAfter = RETRY_SECONDS;
+      sinceRaised = Infinity;
+    }
+    if (!crawled && steadyTime > retryAfter && (saving > 0 || maxDpr < 2)) {
+      if (saving > 0) saving--;
+      else maxDpr = Math.min(2, maxDpr + 0.25);
+      steadyTime = slowTime = sinceRaised = 0;
+      syncSize();
+      return;
+    }
     if (slowTime < 1.5) return;
-    slowTime = 0;
+    slowTime = steadyTime = 0;
+    if (sinceRaised < 30) retryAfter = Math.min(retryAfter * 3, LONGEST_RETRY_SECONDS);
+    sinceRaised = Infinity;
     if (dt > CRAWLING_SECONDS && saving < MOST_SAVING) {
       maxDpr = 1;
       saving = MOST_SAVING;
+      crawled = true;
     } else if (size.dpr > 1) maxDpr = Math.max(1, size.dpr - 0.25);
     else if (saving < MOST_SAVING) saving++;
     else return;
@@ -307,10 +361,17 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       sceneTarget.dispose();
       sceneTarget.samples = samples;
     }
-    renderer.setPixelRatio(dpr * scale);
+    drawn.ratio = dpr * scale;
+    // Stretching is ours to do well, unless even that is too much.
+    const full = saving === MOST_SAVING ? 0 : Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(width * height, 1)));
+    renderer.setPixelRatio(Math.max(drawn.ratio, full));
     renderer.setSize(width, height, false);
     const pixelWidth = Math.max(1, Math.floor(width * dpr * scale));
     const pixelHeight = Math.max(1, Math.floor(height * dpr * scale));
+    drawn.width = pixelWidth;
+    drawn.height = pixelHeight;
+    (finish.uniforms.uDot!.value as Vector2).set(1 / pixelWidth, 1 / pixelHeight);
+    finish.uniforms.uSharpen!.value = full > drawn.ratio * 1.02 ? SHARPEN : 0;
     sceneTarget.setSize(pixelWidth, pixelHeight);
     bloom.setSize(pixelWidth, pixelHeight);
   };

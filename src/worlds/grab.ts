@@ -2,6 +2,7 @@ import { Quaternion, Raycaster, Vector2, Vector3, type Object3D, type Perspectiv
 import { clamp } from "../shared/math";
 import { recall, remember } from "../shared/memory";
 import type { HandPose } from "../shared/types";
+import { createHandCursors } from "./hand-cursors";
 import { createGestures, type GrabMode } from "./gestures";
 
 const SPEED_TAU = 0.09;
@@ -69,12 +70,7 @@ export interface GrabEvents {
  * pinching where there is nothing takes hold of space itself. Both hands zoom.
  */
 export const createGrab = (grabbables: Grabbable[]) => {
-  const cursors = [0, 1].map(() => {
-    const cursor = document.createElement("div");
-    cursor.className = "hand-cursor";
-    document.body.appendChild(cursor);
-    return cursor;
-  });
+  const cursors = createHandCursors();
   const gestures = createGestures();
 
   const items = grabbables.map((item) => ({
@@ -263,27 +259,17 @@ export const createGrab = (grabbables: Grabbable[]) => {
         if (holdingSpace) learn("space");
         if (zoom !== null && Math.abs(zoom - 1) > 0.1) learn("zoom");
       }
-      cursors.forEach((cursor, i) => {
-        const at = pointer ? null : hands[i];
-        const pointing = i === active && hand !== null;
-        cursor.classList.toggle("visible", !!at);
-        cursor.classList.toggle("near", pointing && near !== null && !held);
-        cursor.classList.toggle("holding", !!at?.pinching);
-        cursor.classList.toggle("carrying", i === active && carrying);
-        if (at) {
-          cursor.style.translate = `${((at.x + 1) / 2) * window.innerWidth}px ${((1 - at.y) / 2) * window.innerHeight}px`;
-        }
+      cursors.show(pointer ? [] : hands, active, hand !== null && near !== null && !held, carrying, (i) => {
         const id = i !== active ? "zoom" : carrying ? "drop" : near ? "thing" : "space";
-        if (at && hints[id]) labelTime[id] = (labelTime[id] ?? 0) + dt;
-        const hint = (labelTime[id] ?? 0) < LABEL_SECONDS ? hints[id]! : "";
-        if (cursor.dataset.hint !== hint) cursor.dataset.hint = hint;
+        if (!pointer && hands[i] && hints[id]) labelTime[id] = (labelTime[id] ?? 0) + dt;
+        return (labelTime[id] ?? 0) < LABEL_SECONDS ? hints[id]! : "";
       });
 
       return events;
     },
 
     dispose(): void {
-      for (const cursor of cursors) cursor.remove();
+      cursors.dispose();
     },
   };
 };

@@ -111,3 +111,11 @@ export const createWindowCamera = () => {
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   };
 };
+
+/** Lets the camera see further this frame, for a world bigger than the usual reach. */
+export const seeAsFarAs = (camera: PerspectiveCamera, far: number): void => {
+  const { elements } = camera.projectionMatrix;
+  elements[10] = -(far + CAMERA_NEAR) / (far - CAMERA_NEAR);
+  elements[14] = (-2 * far * CAMERA_NEAR) / (far - CAMERA_NEAR);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+};

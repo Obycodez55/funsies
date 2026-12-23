@@ -1,7 +1,7 @@
 import {
   AdditiveBlending, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, BufferAttribute, Mesh, ShaderMaterial, Vector2,
-  type WebGLRenderer,
 } from "three";
+import { drawn } from "../shared/drawn";
 import { smooth } from "../shared/math";
 import { IS_TOUCH } from "../shared/device";
 
@@ -81,9 +81,9 @@ const createStarTunnel = () => {
   const mesh = new Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.renderOrder = 5;
-  mesh.onBeforeRender = (renderer: WebGLRenderer) => {
-    renderer.getDrawingBufferSize(uniforms.uScreen.value);
-    uniforms.uRatio.value = renderer.getPixelRatio();
+  mesh.onBeforeRender = () => {
+    uniforms.uScreen.value.set(drawn.width, drawn.height);
+    uniforms.uRatio.value = drawn.ratio;
   };
   return { mesh, uniforms, geometry, material };
 };

@@ -21,7 +21,7 @@ const MESSAGE_MS = 6000;
 
 /**
  * Two layers: a minimal status toast the player actually sees, and a debug
- * panel (raw tracker numbers) hidden behind ?debug=1 or the "d" key.
+ * panel (raw tracker numbers) hidden behind ?debug=1 or Alt+D.
  */
 export const createOverlay = (parent: HTMLElement, debugVisible: boolean): OverlayApi => {
   const debugRoot = document.createElement("div");

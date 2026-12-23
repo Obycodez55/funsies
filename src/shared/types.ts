@@ -26,14 +26,25 @@ export interface HandPose {
   seen: boolean;
 }
 
+/** What the keyboard can touch on the island. */
+export type Touchable = "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls";
+
 /** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
 export type Command =
   | { type: "visit"; x: number; y: number }
-  | { type: "hop"; x: number; y: number }
-  | { type: "zoom"; by: number }
+  /** `again` while the key is held down. */
+  | { type: "hop"; x: number; y: number; again?: boolean }
+  /** `at` is where the mouse is, if that is what zoomed. */
+  | { type: "zoom"; by: number; at?: { x: number; y: number } }
+  /** Swiping sideways: round whatever you are looking at. */
+  | { type: "around"; x: number }
+  /** Move the time by some hours, or on to another of the day's best moments. */
+  | { type: "time"; hours?: number; moment?: number }
   | { type: "home" }
   /** Go into whatever is in the middle, or back out. */
   | { type: "enter" }
+  /** Touch something without pointing at it. */
+  | { type: "touch"; thing: Touchable }
   | { type: "back" };
 
 export interface FrameState {
@@ -49,7 +60,7 @@ export interface FrameState {
   commands?: Command[];
 }
 
-export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave";
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave" | "day" | "touch" | "around";
 
 /** A place's own tips and list of controls. */
 export interface Guide {
