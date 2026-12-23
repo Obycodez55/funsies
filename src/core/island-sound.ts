@@ -435,6 +435,10 @@ export const createIslandEngine = (context: BaseAudioContext, recordings?: Recor
       const now = context.currentTime;
       [2637, 2093, 1760, 1319].forEach((pitch, i) => note(now + i * 0.085, pitch, pitch * 0.998, 0.9 - 0.1 * i, 0.022, side * (1 - i * 0.2)));
     },
+    /** Under the sea none of it carries, however suddenly you went. The next update brings it back. */
+    hush(): void {
+      master.gain.setTargetAtTime(0, context.currentTime, 0.08);
+    },
     dispose(): void {
       gone = true;
       for (const source of sources) source.stop();

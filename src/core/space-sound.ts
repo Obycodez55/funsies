@@ -268,6 +268,11 @@ export const createSoundEngine = (context: BaseAudioContext, { planets, hero, ro
       }
     },
 
+    /** Left behind: fade away. The next update brings it back. */
+    hush(): void {
+      master.gain.setTargetAtTime(0, context.currentTime, 0.4);
+    },
+
     dispose(): void {
       for (const source of sources) source.stop();
       limiter.disconnect();
@@ -287,6 +292,11 @@ export const createSpaceSound = (audio: Audio, places: SoundPlaces) => {
       if (since < UPDATE_SECONDS || !voice.playing) return;
       voice.playing.update(since, camera, presence);
       since = 0;
+    },
+    /** Another scene has taken over, and this one stops being updated. */
+    hush(): void {
+      voice.playing?.hush();
+      voice.rest(true);
     },
     grab: (sizeCm: number, pan: number): void => voice.playing?.grab(sizeCm, pan),
     toss: (force: number, pan: number): void => voice.playing?.toss(force, pan),

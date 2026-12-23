@@ -558,6 +558,7 @@ export const createIslandWorld = (): IslandWorld => {
     under(on) {
       beneath = on;
       rig.root.visible = !on;
+      if (on) voice?.playing?.hush();
       voice?.rest(on);
       if (on) held = null;
     },

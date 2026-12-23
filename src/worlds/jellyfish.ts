@@ -144,6 +144,7 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
   const trail = Array.from({ length: TRAIL }, () => home.clone());
   const turn = new Matrix3();
   let beat = seed;
+  let began = false;
   let hurry = 0;
   let old = seed * 10;
   /** A hand held out to it: where, from its own place, and how much it minds. */
@@ -415,13 +416,21 @@ export const createJelly = (shared: Uniforms, shapes: Shapes, look: JellyLook, h
     get heed(): number {
       return heed;
     },
+    /** True once, as each squeeze begins. */
+    squeezed(): boolean {
+      const was = began;
+      began = false;
+      return was;
+    },
     update(dt: number, glowing: number): void {
       old += dt;
       heed += ((called ? 1 : 0) - heed) * (1 - Math.exp(-dt / (called ? 0.9 : 2.2)));
       hurry *= Math.exp(-dt / 1.4);
       uniforms.uGlowing.value = glowing + heed * 0.28;
       const before = squeeze(beat);
+      const last = Math.floor(beat);
       beat += dt * look.beat * (1 + 1.5 * hurry + 0.45 * heed);
+      if (Math.floor(beat) !== last) began = true;
       uniforms.uPhase.value = beat % 1000;
       const kick = Math.max(squeeze(beat) - before, 0);
       up.set(0, 1, 0).applyQuaternion(lean);

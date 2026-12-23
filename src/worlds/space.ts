@@ -883,7 +883,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
       if (!asleep) return;
       scene.settle();
       presence = 0;
-      sound?.update(0, ctx.camera, 0);
+      sound?.hush();
       ctx.renderer.domElement.style.cursor = "";
     },
 

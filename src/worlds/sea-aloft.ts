@@ -121,10 +121,22 @@ export const createAloft = (shared: Uniforms) => {
   };
   const afloat = new Matrix4();
   const meshes = [make(mirrored(hull()), afloat), make(mirrored(posts()), new Matrix4())];
+  let [rolling, tipping] = [false, false];
   const [turn, lean, at, one] = [new Quaternion(), new Euler(), new Vector3(), new Vector3(1, 1, 1)];
   return {
     root,
+    /** Where the canoe is, for what you hear of it. */
+    canoe: at,
+    /** True once, each time it has rolled as far as it goes. */
+    tipped(): boolean {
+      const was = tipping;
+      tipping = false;
+      return was;
+    },
     update(time: number): void {
+      const way = Math.cos(time * 1.07) > 0;
+      if (way !== rolling) tipping = true;
+      rolling = way;
       // It still rides the waves up there, pulling at its rope.
       lean.set(0.018 * Math.sin(time * 0.8 + 1), CANOE_TURN + 0.05 * Math.sin(time * 0.23), 0.07 * Math.sin(time * 1.07));
       at.set(CANOE.x + 0.5 * Math.sin(time * 0.37), TOP + 0.22 * Math.sin(time * 0.9), CANOE.z + 0.4 * Math.sin(time * 0.29 + 1));

@@ -1,7 +1,7 @@
 import { Group, Matrix4, Mesh, PlaneGeometry, Quaternion, Euler, Vector3, type Object3D, type ShaderMaterial, type Texture } from "three";
 import { physicalScreenCm, seeAsFarAs } from "../core/camera";
 import type { Voice } from "../core/audio";
-import { createSeaEngine } from "../core/sea-sound";
+import { createSeaEngine, type From } from "../core/sea-sound";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { drawn } from "../shared/drawn";
 import { clamp, lerp, smooth } from "../shared/math";
@@ -29,6 +29,8 @@ const SIGHT_CM = 900;
 const HERO_AT = new Vector3(-1.4, 1.9, -11.5);
 /** And the octopus on its rock, a little above and before it. */
 const FRIEND_AT = OCTOPUS_AT.clone().add(new Vector3(0, 1.6, 1.5));
+/** The big ones ring low and long. */
+const ringOf = (jelly: Jelly): number => clamp((jelly.size - 1) / 3.7, 0, 1);
 /** A flash runs from one to the next at this speed, centimetres a second. */
 const NEWS_SPEED = 30;
 
@@ -94,7 +96,7 @@ export const createSeaWorld = () => {
   const spin = new Quaternion();
   const angles = new Euler();
   const [away, way, spot] = [new Vector3(), new Vector3(), new Vector3()];
-  const [scale, place] = [new Vector3(), new Vector3()];
+  const [scale, place, toEar] = [new Vector3(), new Vector3(), new Vector3()];
 
   /** The line of sight through a point on the screen. */
   const look = (x: number, y: number): Vector3 => {
@@ -109,7 +111,13 @@ export const createSeaWorld = () => {
   };
   /** A point of the glass itself, just inside. */
   const onGlass = (x: number, y: number, to: Vector3): Vector3 => to.set((x * screen.width) / 2, (y * screen.height) / 2, -0.35 * fit).applyMatrix4(inverse);
-  const sideOf = (at: Vector3): number => clamp(at.x / 22, -0.9, 0.9);
+  /** Where you hear it from. Leaning in brings it nearer, and moving your head moves it across. */
+  const from = (at: Vector3): From => {
+    const far = clamp((at.distanceTo(eye) - 45) / 170, 0, 1);
+    toEar.copy(at).applyMatrix4(root.matrixWorld);
+    if (ctx) toEar.sub(ctx.camera.position);
+    return { side: clamp(toEar.x / (Math.max(toEar.length(), 1) * 0.42), -0.9, 0.9), far };
+  };
 
   const stirAt = (at: Vector3, strength: number): void => {
     const stir = stirs[nextStir++ % STIRS]!;
@@ -119,7 +127,7 @@ export const createSeaWorld = () => {
     if (!made) return;
     jelly.touch(at);
     const first = Math.floor(Math.random() * 8);
-    voice?.playing?.note(sideOf(jelly.body), 1, 0, first);
+    voice?.playing?.note(from(jelly.body), 1, 0, first, ringOf(jelly));
     made.swarm.flash(at);
     news = made.jellies.filter((other) => other !== jelly).map((other, i) => ({ jelly: other, from: at.clone(), in: other.body.distanceTo(at) / NEWS_SPEED, which: first + 2 + i * 2 }));
   };
@@ -216,7 +224,7 @@ export const createSeaWorld = () => {
         whaleIn = lerp(NEXT_WHALE[0], NEXT_WHALE[1], Math.random());
       }
       whale.update(Math.min(dt, 0.05), eye, quiet);
-      for (const event of whale.take()) voice?.playing?.whale(event, sideOf(whale.eyeAt));
+      for (const event of whale.take()) voice?.playing?.whale(event, event === "song" ? { side: whale.eyeAt.x < eye.x ? -0.7 : 0.7, far: 0.8 } : from(whale.eyeAt));
       // So large that it takes some of the light away.
       hours.uniforms.uBeam.value.multiplyScalar(1 - 0.30 * whale.near);
       hours.uniforms.uSky.value.multiplyScalar(1 - 0.20 * whale.near);
@@ -241,29 +249,34 @@ export const createSeaWorld = () => {
       });
       const flock = fish.take();
       if (flock === "come") trusted = true;
-      if (flock) voice?.playing?.fish(flock, sideOf(company));
-      for (const jelly of made.jellies) jelly.update(Math.min(dt, 0.05), 0.10 + 0.95 * night);
+      if (flock) voice?.playing?.fish(flock, { ...from(company), far: 0 });
+      for (const jelly of made.jellies) {
+        jelly.update(Math.min(dt, 0.05), 0.10 + 0.95 * night);
+        if (!jelly.squeezed()) continue;
+        const heard = from(jelly.body);
+        if (heard.far < 0.25) voice?.playing?.pulse(heard, ringOf(jelly));
+      }
       const hero = made.jellies[0]!;
       heroGlow.value.set(1.0, 0.42, 0.18).multiplyScalar(hero.light * (0.3 + 0.7 * night) * 1.6);
       for (const item of news) {
         item.in -= dt;
         if (item.in > 0) continue;
         item.jelly.glow(item.from);
-        voice?.playing?.note(sideOf(item.jelly.body), 0.55, 0, item.which);
+        voice?.playing?.note(from(item.jelly.body), 0.55, 0, item.which, ringOf(item.jelly));
       }
       news = news.filter((item) => item.in > 0);
       made.swarm.update(dt);
       made.aloft.update(clock.value);
+      if (made.aloft.tipped() && Math.random() < 0.3) voice?.playing?.hull(from(made.aloft.canoe), 0.5 + 0.5 * Math.random());
       const { octopus } = made;
       fingerFor -= dt;
       onGlass(clamp(camera.position.x / screen.width * 2, -0.9, 0.9), clamp(camera.position.y / screen.height * 2, -0.8, 0.8), face);
       front.set(0, 0, 1).transformDirection(inverse);
       octopus.update(Math.min(dt, 0.05), { eye, distance: camera.position.z, closer: (now.zoom - 1) * 0.45, finger: playing || fingerFor > 0 ? finger : null, face, front, night });
       for (const event of octopus.take()) {
-        const side = sideOf(octopus.at);
         if (event === "notice") met = true;
         if (event === "fright") for (let i = 0; i < 4; i++) stirAt(spot.copy(octopus.at).add(away.set(Math.random() * 3 - 2, 1 + Math.random() * 2, 1)), 1);
-        voice?.playing?.octopus(event, side);
+        voice?.playing?.octopus(event, from(octopus.at));
       }
       for (const stir of stirs) stir.w *= Math.exp(-dt / 0.9);
       // An old bulb: mostly steady, then it stutters.
@@ -275,7 +288,7 @@ export const createSeaWorld = () => {
       }
       lamp.value += (flicker * (0.45 + 0.75 * night) - lamp.value) * (1 - Math.exp(-dt / 0.03));
 
-      voice?.playing?.update(dt, { under: smooth(0, 0.5, under), rush: sound.rush, stir: Math.min(stirring, 1), side: stirSide, night });
+      voice?.playing?.update(dt, { under: smooth(0, 0.5, under), rush: sound.rush, stir: Math.min(stirring, 1), side: stirSide, whale: whale.near, whaleSide: from(whale.eyeAt).side });
       seeAsFarAs(camera, SIGHT_CM);
       ctx.setBloom({ strength: lerp(0.34, 0.72, night), radius: 0.62, threshold: lerp(1.15, 0.62, night) });
       ctx.setGrade({ ...defaultGradeProfile, grain: 0.004, vignette: lerp(0.28, 0.46, night), cold: 0 });
@@ -290,7 +303,7 @@ export const createSeaWorld = () => {
     listen(dt: number, under: number, rush: number, hour: number): void {
       hours.set(hour);
       voice?.rest(false);
-      voice?.playing?.update(dt, { under, rush, stir: 0, side: 0, night: hours.uniforms.uNight.value });
+      voice?.playing?.update(dt, { under, rush, stir: 0, side: 0, whale: 0, whaleSide: 0 });
     },
     quiet(): void {
       voice?.rest(true);
@@ -387,7 +400,7 @@ export const createSeaWorld = () => {
       if (found?.jelly) startle(found.jelly, found.at);
       else if (found && made) {
         made.swarm.flash(found.at);
-        voice?.playing?.note(sideOf(found.at), 0.7);
+        voice?.playing?.note(from(found.at), 0.7, 0, undefined, 0);
         news = made.jellies.map((jelly, i) => ({ jelly, from: found.at, in: jelly.body.distanceTo(found.at) / NEWS_SPEED, which: i * 2 }));
       } else stirAt(reachTo(x, y), 1);
       return "water";
