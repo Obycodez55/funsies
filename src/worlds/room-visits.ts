@@ -1,5 +1,6 @@
 import { FIRST_DAY, realHour } from "../shared/clock";
 import { isDeep, prayerAt, PRAYERS } from "./room-prayer";
+import { hasFound } from "../shared/finds";
 import type { SisterStart } from "./sister";
 
 /** What you find when you look in. */
@@ -12,8 +13,10 @@ export interface Visit {
   washing: boolean;
   /** The light goes, as it does, and there is only the lantern. */
   outage: boolean;
-  /** How many of her drawings are on the wall. */
+  /** How many drawings she has done for the wall. */
   drawings: number;
+  /** Something that shouldn't be in here is. */
+  goat: boolean;
   /** Coming straight back: how far into it he is by now. */
   into?: number;
   /** The prayer he has already prayed, if it is still that time. */
@@ -36,6 +39,7 @@ interface Kept {
   left?: Left;
   name?: VisitName;
   extra?: string;
+  goat?: boolean;
   drawings?: number;
 }
 const recall = (): Kept => {
@@ -113,6 +117,9 @@ export const chooseVisit = (hour: number): Visit => {
     story: ["book", "here"],
   } as const)[name];
   const drawings = Math.min((before.drawings ?? 1) + (name === "draw" && !still ? 1 : 0), 6);
-  keep({ ...before, name, extra, drawings });
-  return { into: still === "pray" ? into : undefined, prayed: done || still === "pray" ? due : null, name, ade, sister, washing: extra.includes("washing"), outage: extra.includes("outage"), drawings };
+  // Never where anyone is praying, reading the Qur'an or asleep.
+  const mayHaveGoat = name === "away" || name === "clap" || name === "draw" || name === "story";
+  const goat = mayHaveGoat && (asked ? extra.includes("goat") : still ? before.goat ?? false : !extra && Math.random() < (hasFound("room-goat") ? 0.35 : 0.7));
+  keep({ ...before, name, extra, goat, drawings });
+  return { into: still === "pray" ? into : undefined, prayed: done || still === "pray" ? due : null, name, ade, sister, washing: extra.includes("washing"), outage: extra.includes("outage"), drawings, goat };
 };

@@ -147,7 +147,8 @@ export const createPicker = (rig: Rig, pane: () => Object3D | null, canoe: Objec
     /** What you would come closer to: whatever is really there, the house and its window included. */
     towards(x: number, y: number, camera: PerspectiveCamera): Vector3 | null {
       const { hit, at } = look(x, y, camera);
-      if ((hit as Hit | null)?.thing === "window") return (hit as Hit | null)!.at;
+      const found = hit as Hit | null;
+      if (found && (found.thing === "window" || found.thing === "goat" || found.thing === "crab" || found.thing === "canoe")) return found.at;
       line.origin.copy(rig.eye);
       line.direction.copy(toward);
       const met = line.applyMatrix4(unplace).intersectBox(house, new Vector3())?.applyMatrix4(HOUSE_PLACE) ?? null;

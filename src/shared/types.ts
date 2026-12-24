@@ -27,7 +27,7 @@ export interface HandPose {
 }
 
 /** What the keyboard can touch, on the island and in the room. */
-export type Touchable = "head" | "tummy" | "nose" | "hand" | "foot" | "ball" | "orange" | "drum" | "book" | "shadow" | "ear" | "cap" | "door" | "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board";
+export type Touchable = "head" | "tummy" | "nose" | "hand" | "foot" | "ball" | "orange" | "drum" | "book" | "shadow" | "ear" | "cap" | "door" | "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board" | "goat";
 
 /** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
 export type Command =

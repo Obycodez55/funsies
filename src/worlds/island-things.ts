@@ -20,6 +20,10 @@ const NUT_SIZE = 0.21;
 export interface NutEvents {
   /** A coconut came down, on sand or in the water. */
   land(at: Vector3, hard: number, wet: boolean): void;
+  /** One has stopped rolling. */
+  rest(which: number, at: Vector3): void;
+  /** One goes back up, to come down again. */
+  reuse(which: number): void;
 }
 
 /** `shake` is where the leaves are being shaken, and how hard. Read by everything that grows. */
@@ -28,7 +32,7 @@ export const createPalms = (surface: Material, shake: { value: Vector3 }, events
   addBall(solid, [0, 0, 0], [1, 1.18, 1], 0x6f4d2b, 12);
   addBall(solid, [0, 1.08, 0], [0.42, 0.2, 0.42], 0x98845a, 7);
   const herd = createHerd(solid.finish(), surface, NUTS);
-  const nuts = Array.from({ length: NUTS }, () => ({ at: new Vector3(), going: new Vector3(), spin: 0, rate: 0, age: Infinity, afloat: false, wait: 0 }));
+  const nuts = Array.from({ length: NUTS }, () => ({ at: new Vector3(), going: new Vector3(), spin: 0, rate: 0, age: Infinity, afloat: false, wait: 0, still: false, taken: false }));
   const [place, turn, size, tilt] = [new Matrix4(), new Quaternion(), new Vector3(), new Euler()];
   let next = 0;
 
@@ -55,7 +59,9 @@ export const createPalms = (surface: Material, shake: { value: Vector3 }, events
     },
     drop(which: number): void {
       const crown = CROWNS[which]!;
-      const nut = nuts[next++ % NUTS]!;
+      const nut = nuts[next % NUTS]!;
+      events.reuse(next++ % NUTS);
+      nut.still = nut.taken = false;
       const way = Math.random() * Math.PI * 2;
       nut.at.set(crown.x + Math.cos(way) * 0.35, crown.y - 0.35, crown.z + Math.sin(way) * 0.35);
       nut.going.set(Math.cos(way) * (0.5 + 0.8 * Math.random()), 0, Math.sin(way) * (0.5 + 0.8 * Math.random()));
@@ -64,12 +70,18 @@ export const createPalms = (surface: Material, shake: { value: Vector3 }, events
       nut.afloat = false;
       nut.wait = 0.22;
     },
+    /** Something has gone off with one. */
+    carry(which: number, place: Matrix4): void {
+      nuts[which]!.taken = true;
+      herd.setMatrixAt(which, place);
+      herd.instanceMatrix.needsUpdate = true;
+    },
     update(dt: number, time: number): void {
       shake.value.z *= Math.exp(-dt / 0.55);
       const steps = Math.max(1, Math.ceil(dt / 0.012));
       const h = Math.min(dt, 0.1) / steps;
       nuts.forEach((nut, i) => {
-        if (nut.age === Infinity) return;
+        if (nut.age === Infinity || nut.taken) return;
         nut.age += dt;
         nut.wait -= dt;
         for (let s = 0; s < steps && nut.wait < 0 && h > 0; s++) {
@@ -104,6 +116,10 @@ export const createPalms = (surface: Material, shake: { value: Vector3 }, events
           }
           nut.spin += (nut.afloat ? 0.4 : going.y === 0 ? Math.hypot(going.x, going.z) / NUT_SIZE : nut.rate) * h;
         }
+        if (!nut.still && !nut.afloat && nut.age > 1.2 && nut.going.lengthSq() < 0.03 && nut.at.y < SEA_Y + land(nut.at.x, nut.at.z) + NUT_SIZE) {
+          nut.still = true;
+          events.rest(i, nut.at);
+        }
         const heading = Math.atan2(nut.going.x, nut.going.z);
         turn.setFromEuler(tilt.set(nut.spin, heading, 0, "YXZ"));
         herd.setMatrixAt(i, place.compose(nut.at, turn, size.setScalar(NUT_SIZE)));
@@ -131,7 +147,7 @@ export const createCrabs = (surface: Material) => {
       addRod(solid, [s * 0.64, 0.38, z * 1.6], [s * 0.84, 0.0, z * 2.0], 0.03, 0.012, 0x7f3a28, 5);
     }
   }
-  const herd = createHerd(solid.finish(), surface, CRABS);
+  const herd = createHerd(solid.finish(), surface, CRABS + 1);
   const random = createRandom(311);
   const crabs: Array<{ home: Vector3; at: Vector3; turn: number; toX: number; toZ: number; next: number; scared: number; size: number; deep: number }> = [];
   for (let tries = 0; crabs.length < CRABS && tries < 6000; tries++) {
@@ -165,6 +181,11 @@ export const createCrabs = (surface: Material) => {
       return running;
     },
     where: (which: number): Vector3 => crabs[which]!.at.clone(),
+    /** One more, that has plans of its own. */
+    guest(place: Matrix4): void {
+      herd.setMatrixAt(CRABS, place);
+      herd.instanceMatrix.needsUpdate = true;
+    },
     nearest(to: Vector3): number {
       let [best, least] = [0, Infinity];
       crabs.forEach((crab, i) => {

@@ -27,9 +27,9 @@ const FLAT = /* glsl */ `
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
 
-const line = (points: Array<[number, number]>, r = 0.075): TubeGeometry =>
+export const line = (points: Array<[number, number]>, r = 0.075): TubeGeometry =>
   new TubeGeometry(new CatmullRomCurve3(points.map(([x, y]) => new Vector3(x, y, 0.03))), Math.max(points.length * 5, 6), r, 4);
-const ringOf = (x: number, y: number, r: number, squash = 1): Array<[number, number]> =>
+export const ringOf = (x: number, y: number, r: number, squash = 1): Array<[number, number]> =>
   Array.from({ length: 13 }, (_, i) => [x + r * Math.cos((i / 12) * 6.2832), y + r * squash * Math.sin((i / 12) * 6.2832)]);
 
 /** What she has drawn, in crayon: an octopus, home, her brother, a boat, the night, the two of them. */
@@ -41,11 +41,13 @@ const DRAWN: ReadonlyArray<ReadonlyArray<readonly [number, Array<[number, number
   [[0xe0a01e, [[0.2, 1.1], [-0.45, 0.8], [-0.6, 0.15], [-0.2, -0.4], [0.4, -0.5], [-0.05, -0.1], [-0.15, 0.4], [0.2, 1.1]]], ...[[0.8, 0.7], [1.0, -0.3], [-1.05, 0.9], [-1.0, -0.8]].flatMap(([x, y]) => [[0x3a56b0, [[x! - 0.16, y!], [x! + 0.16, y!]]], [0x3a56b0, [[x!, y! - 0.16], [x!, y! + 0.16]]]])] as never,
   [[0x6b3a20, ringOf(-0.5, 0.5, 0.4)], [0x1d3f9b, [[-0.75, 0.1], [-0.9, -0.9], [-0.1, -0.9], [-0.25, 0.1]]], [0xe06a55, ringOf(0.55, 0.1, 0.38)], [0x9b1d3c, [[0.35, -0.25], [0.2, -0.9], [0.95, -0.9], [0.75, -0.25]]], [0x6b3a20, [[-0.25, -0.2], [0.05, -0.45], [0.35, -0.35]]], [0xc2375a, [[0, 1.3], [-0.2, 1.45], [-0.3, 1.2], [0, 0.95], [0.3, 1.2], [0.2, 1.45], [0, 1.3]]]],
 ];
+/** Room for this many at once: a new one goes up over the oldest. The rest of the wall is for what you find. */
+const ROOM_FOR = 3;
 const drawings = (): { shape: BufferGeometry; ends: number[] } => {
   const stock = createStock();
   const ends: number[] = [0];
   DRAWN.forEach((strokes, i) => {
-    const place = spot(20.8 + (i % 3) * 4.6 + 0.25 * Math.sin(i * 5), 11.6 - Math.floor(i / 3) * 5 + 0.3 * Math.sin(i * 3.1), ROOM.back + 0.12, 0, 0, 0.07 * Math.sin(i * 2.3 + 1), 1.3);
+    const place = spot(20.8 + (i % 3) * 4.6 + 0.25 * Math.sin(i * 5), 11.75 + 0.25 * Math.sin(i * 3.1), ROOM.back + 0.12, 0, 0, 0.07 * Math.sin(i * 2.3 + 1), 1.3);
     const sheet = new PlaneGeometry(3.0, 3.3, 6, 6);
     const at = sheet.getAttribute("position");
     // Its corners lift, where they aren't stuck down.
@@ -566,7 +568,9 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     set(what: { tent: boolean; washing: boolean; drawings: number; bulb: boolean }): void {
       tent.visible = what.tent;
       washing.visible = what.washing;
-      gallery.geometry.setDrawRange(0, drawn.ends[clamp(what.drawings, 0, DRAWN.length)]!);
+      const upTo = clamp(what.drawings, 0, DRAWN.length);
+      const first = drawn.ends[Math.max(upTo - ROOM_FOR, 0)]!;
+      gallery.geometry.setDrawRange(first, drawn.ends[upTo]! - first);
       wire.visible = bulb.visible = what.bulb;
     },
     narrow(on: boolean, half: number): void {

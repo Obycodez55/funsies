@@ -88,6 +88,9 @@ Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it a
 - `src/worlds/space-sights.ts` — stars, Io, Europa and Enceladus, the comet, black hole, galaxy and shooting stars
 - `src/core/space-sound.ts` — generated sound for space, driven by head movement; phones get a lighter version
 - `src/core/pointer.ts` — mouse, touch and keyboard, which take hold of things by the same rules as hands
+- `src/shared/finds.ts` — the little surprises hidden in each place, and which ones you have found. Ajoke draws each one on the wall of the room (`src/worlds/room-secrets.ts`); the ones still to be found are a sheet with a single hint on it. Try a visit with the goat in it with `?visit=draw%2Bgoat`
+- `src/worlds/goat.ts`, `src/worlds/space-danfo.ts`, `src/worlds/island-secrets.ts`, `src/worlds/thief.ts` — the surprises themselves, with their sounds in `src/core/calls.ts`
+- `src/worlds/fidgets.ts` — once you have gone quiet, one thing at a time stirs by itself, so you see there is something to try before any tip says so
 - `src/ui/hints.ts`, `src/ui/controls.ts` — short tips that stop once you know them, and the corner buttons
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay

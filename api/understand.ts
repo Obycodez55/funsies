@@ -42,6 +42,9 @@ const SAID: Record<Ask, string> = {
   sleep: "lọ sùn, oya go sleep",
   light: "tan iná, on the light, this place dark, bring light",
   dark: "pa iná, off the light, quench the light",
+  goat: "ewúrẹ́, òbúkọ, that goat again, who chop the paper",
+  danfo: "ọkọ̀, mọ́tò, enter bus, no shaking, pim pim",
+  secret: "wetin I go do now, wetin remain, anything dey hide, what is that paper",
 };
 
 const PROMPT = `You will hear someone speak to Ade, a cartoon Nigerian boy of about seven who is sitting in his room. He cannot talk, only act. Decide which one thing they want him to do.

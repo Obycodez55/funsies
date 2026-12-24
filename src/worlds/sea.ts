@@ -1,6 +1,7 @@
 import { Group, Matrix4, Mesh, PlaneGeometry, Quaternion, Euler, Vector3, type Object3D, type ShaderMaterial, type Texture } from "three";
 import { physicalScreenCm, seeAsFarAs } from "../core/camera";
 import type { Voice } from "../core/audio";
+import { createCalls, type Calls } from "../core/calls";
 import { createSeaEngine, type From } from "../core/sea-sound";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { drawn } from "../shared/drawn";
@@ -16,6 +17,7 @@ import { createSeaHours } from "./sea-hours";
 import { createSeaLand } from "./sea-land";
 import { createBeams, createOpenWater, createSnow, createStirs, STIRS, TOP } from "./sea-look";
 import { NOISE_MAP } from "./space-look";
+import { createThief, type Loot } from "./thief";
 import { createPass, createWhale } from "./whale";
 
 const CLOSEST = 2.3;
@@ -85,6 +87,12 @@ export const createSeaWorld = () => {
   let fingerFor = 0;
   let playing = false;
   let met = false;
+  const thief = createThief();
+  /** What you have that it might like, and whether it is a good moment. */
+  let offered: Loot | null = null;
+  let safe = false;
+  let calls: Voice<Calls> | null = null;
+  const [mine, inScene] = [new Vector3(), new Vector3()];
   let trusted = false;
   /** A hand over the water, or the mouse: where on the glass, how fast, and how long it has kept still. */
   const held = { x: 0, y: 0, speed: 0, still: 0, gone: 9 };
@@ -180,6 +188,8 @@ export const createSeaWorld = () => {
       root.add(open, land.root, aloft.root, octopus.root, fish.root, whale.root, beams.mesh, swarm.root, ...jellies.map((jelly) => jelly.root), snow);
       voice = context.audio.add(createSeaEngine);
       voice.rest(true);
+      calls = context.audio.add(createCalls);
+      calls.rest(true);
       context.scene.add(root);
     },
 
@@ -283,7 +293,12 @@ export const createSeaWorld = () => {
       fingerFor -= dt;
       onGlass(clamp(camera.position.x / screen.width * 2, -0.9, 0.9), clamp(camera.position.y / screen.height * 2, -0.8, 0.8), face);
       front.set(0, 0, 1).transformDirection(inverse);
-      octopus.update(Math.min(dt, 0.05), { eye, distance: camera.position.z, closer: (now.zoom - 1) * 0.45, finger: playing || fingerFor > 0 ? finger : null, face, front, night });
+      const taken = thief.update(Math.min(dt, 0.05), {
+        octopus, offered, at: held, finger: onGlass(held.x, held.y, mine), close: playing || fingerFor > 0, safe: safe && !whale.here,
+        project: (point) => inScene.copy(point).applyMatrix4(root.matrixWorld).project(camera),
+      });
+      if (taken) calls?.playing?.pop(from(octopus.at).side, taken === "took");
+      octopus.update(Math.min(dt, 0.05), { carry: thief.carry, eye, distance: camera.position.z, closer: (now.zoom - 1) * 0.45, finger: playing || fingerFor > 0 ? finger : null, face, front, night });
       for (const event of octopus.take()) {
         if (event === "notice") met = true;
         if (event === "fright") for (let i = 0; i < 4; i++) stirAt(spot.copy(octopus.at).add(away.set(Math.random() * 3 - 2, 1 + Math.random() * 2, 1)), 1);
@@ -327,7 +342,18 @@ export const createSeaWorld = () => {
       to.uFoam.value.copy(uSky.value).multiplyScalar(0.55).addScalar(0.03);
       to.uNight.value = uNight.value;
     },
+    /** What there is for the octopus to take: nothing while you are busy. Null for `what` when you hold nothing out. */
+    tempt(what: Loot | null, settled: boolean): void {
+      offered = what;
+      safe = settled;
+    },
+    /** What it has made off with. */
+    get stolen(): Loot | null {
+      return thief.has;
+    },
     sleep(asleep: boolean): void {
+      calls?.rest(asleep);
+      thief.forget();
       if (!asleep) made?.octopus.forget();
       playing = false;
       fingerFor = 0;
@@ -427,6 +453,8 @@ export const createSeaWorld = () => {
       onGlass(0.24, -0.2, finger);
       fingerFor = 2.6;
     },
+    /** The octopus lifts its head for a look at you. Not while the whale is by. */
+    peek: (): boolean => !!made && !made.whale.here && !thief.has && made.octopus.peek(),
     /** The whale's own key. */
     summon(): void {
       if (!made || made.whale.here) return;
@@ -520,6 +548,8 @@ export const createSeaWorld = () => {
       ctx = null;
       root.removeFromParent();
       voice?.dispose();
+      calls?.dispose();
+      thief.dispose();
       if (!made) return;
       made.octopus.dispose();
       made.fish.dispose();

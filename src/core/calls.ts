@@ -1,0 +1,114 @@
+import { clamp } from "../shared/math";
+
+/** The noises of things that shouldn't be there: a goat, a horn, something small being taken. */
+export const createCalls = (context: AudioContext) => {
+  const out = context.createGain();
+  out.gain.value = 0.5;
+  out.connect(context.destination);
+  let gone = false;
+
+  const strip = (side: number, loud: number, until: number): GainNode => {
+    const pan = context.createStereoPanner();
+    pan.pan.value = clamp(side, -0.9, 0.9);
+    pan.connect(out);
+    const level = context.createGain();
+    level.gain.value = loud;
+    level.connect(pan);
+    window.setTimeout(() => pan.disconnect(), until * 1000 + 300);
+    return level;
+  };
+
+  return {
+    bleat(side = 0, loud = 1): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const long = 0.75 + 0.25 * Math.random();
+      const pitch = 330 + 50 * Math.random();
+      const to = strip(side, loud * 0.5, long);
+      // A nasal vowel that opens, over a voice that shakes.
+      const shape = context.createGain();
+      shape.gain.setValueAtTime(0, now);
+      shape.gain.linearRampToValueAtTime(0.7, now + 0.05);
+      shape.gain.setValueAtTime(0.7, now + long * 0.6);
+      shape.gain.linearRampToValueAtTime(0, now + long);
+      shape.connect(to);
+      const voice = context.createOscillator();
+      voice.type = "sawtooth";
+      voice.frequency.setValueAtTime(pitch * 0.92, now);
+      voice.frequency.linearRampToValueAtTime(pitch * 1.06, now + 0.12);
+      voice.frequency.linearRampToValueAtTime(pitch * 0.86, now + long);
+      const shake = context.createOscillator();
+      shake.frequency.value = 8.5 + Math.random();
+      const [bend, gate, gateBy] = [context.createGain(), context.createGain(), context.createGain()];
+      bend.gain.value = 16;
+      gate.gain.value = 0.6;
+      gateBy.gain.value = 0.4;
+      shake.connect(bend).connect(voice.frequency);
+      shake.connect(gateBy).connect(gate.gain);
+      for (const [from, open, level, narrow] of [[420, 760, 1, 4], [1500, 1850, 0.8, 7], [2700, 2700, 0.35, 8]] as const) {
+        const filter = context.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.Q.value = narrow;
+        filter.frequency.setValueAtTime(from, now);
+        filter.frequency.linearRampToValueAtTime(open, now + 0.12);
+        const part = context.createGain();
+        part.gain.value = level;
+        voice.connect(filter).connect(part).connect(gate);
+      }
+      gate.connect(shape);
+      for (const source of [voice, shake]) {
+        source.start(now);
+        source.stop(now + long + 0.05);
+      }
+    },
+    /** Two short ones, from a horn that has seen better days. */
+    horn(side = 0, loud = 1): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const to = strip(side, loud * 0.30, 0.8);
+      const soft = context.createBiquadFilter();
+      soft.type = "lowpass";
+      soft.frequency.value = 2100;
+      soft.connect(to);
+      for (const [from, long] of [[0, 0.13], [0.2, 0.34]] as const) {
+        const shape = context.createGain();
+        shape.gain.setValueAtTime(0, now + from);
+        shape.gain.linearRampToValueAtTime(0.5, now + from + 0.012);
+        shape.gain.setValueAtTime(0.5, now + from + long);
+        shape.gain.linearRampToValueAtTime(0, now + from + long + 0.05);
+        shape.connect(soft);
+        for (const pitch of [415, 523]) {
+          const note = context.createOscillator();
+          note.type = "square";
+          note.frequency.setValueAtTime(pitch, now + from);
+          note.frequency.linearRampToValueAtTime(pitch * 0.985, now + from + long);
+          note.connect(shape);
+          note.start(now + from);
+          note.stop(now + from + long + 0.06);
+        }
+      }
+    },
+    /** A soft pop, up when something is taken and down when it is given back. */
+    pop(side = 0, up = true): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const shape = context.createGain();
+      shape.gain.setValueAtTime(0, now);
+      shape.gain.linearRampToValueAtTime(0.5, now + 0.012);
+      shape.gain.setTargetAtTime(0, now + 0.03, 0.035);
+      shape.connect(strip(side, 0.5, 0.4));
+      const note = context.createOscillator();
+      const [from, to] = up ? [240, 640] : [560, 230];
+      note.frequency.setValueAtTime(from, now);
+      note.frequency.exponentialRampToValueAtTime(to, now + 0.09);
+      note.connect(shape);
+      note.start(now);
+      note.stop(now + 0.35);
+    },
+    dispose(): void {
+      gone = true;
+      out.disconnect();
+    },
+  };
+};
+export type Calls = ReturnType<typeof createCalls>;

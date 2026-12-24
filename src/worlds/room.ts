@@ -2,11 +2,14 @@ import { Group, type Material, Mesh, type PerspectiveCamera, Scene, Vector3 } fr
 import { physicalScreenCm } from "../core/camera";
 import { createRoomVoice } from "../core/room-sound";
 import type { Voice } from "../core/audio";
+import { type Calls, createCalls } from "../core/calls";
 import { IS_TOUCH } from "../shared/device";
+import { find as found, type Secret } from "../shared/finds";
 import { clamp, lerp, smooth } from "../shared/math";
 import type { AppContext, Command, FrameState, SceneModule, Skill, ViewportSize } from "../shared/types";
 import { type Ade, createAde, type Part } from "./ade";
 import { createFace, paintAdire } from "./ade-look";
+import { createFidgets } from "./fidgets";
 import { createGestures } from "./gestures";
 import { createLife, type Life } from "./ade-life";
 import { ROOM_GUIDE } from "./guides";
@@ -20,6 +23,7 @@ import { createExtras, createSheet, type Extras, SHIFT, TENT } from "./room-extr
 import { createFeet } from "./ade-feet";
 import { createMat, createPrayerSteps, createStool } from "./room-prayer";
 import { createQuran } from "./room-quran";
+import { createRoomGoat, createSecretsWall, type RoomGoat, type SecretsWall } from "./room-secrets";
 import { drawIn, spots } from "./room-spots";
 import { awayFrom, chooseVisit, leaveOff as remember, SOON_SECONDS, type Visit } from "./room-visits";
 import { createCurtain, createSister, type Sister } from "./sister";
@@ -70,6 +74,12 @@ export const createRoom = (): RoomWorld => {
   let curtain: ReturnType<typeof createCurtain> | null = null;
   let visit: Visit | null = null;
   let extras: Extras | null = null;
+  let calls: Voice<Calls> | null = null;
+  let wall: SecretsWall | null = null;
+  let goat: RoomGoat | null = null;
+  /** The sheet on the wall you are pointing at, and how long they go on staring at the goat. */
+  let sheet: Secret | null = null;
+  let staring = 0;
   /** The bulb: how bright, whether there is power, and when that changes. */
   const power = { bright: 0, on: false, next: Infinity };
   /** A shower passing over. */
@@ -106,7 +116,7 @@ export const createRoom = (): RoomWorld => {
   const zoom = { now: 1, want: 1, x: 0, y: 0.25, from: 1 };
   /** Looking round by dragging, for anyone without a camera. */
   const peek = { x: 0, y: 0, tx: 0, ty: 0 };
-  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | Thing;
+  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | "goat" | "sheet" | Thing;
   type Grip = { what: What | "room"; moved: number; since: number; up: number; took: boolean };
   let grip: Grip | null = null;
   let over: What | null = null;
@@ -121,6 +131,28 @@ export const createRoom = (): RoomWorld => {
   let left: { at: number; hour: number } | null = null;
   let behind = 0;
   let unheard = false;
+  const calling = () => (unheard ? null : calls?.playing ?? null);
+  const fidgets = createFidgets([
+    () => {
+      const left = wall?.unfinished();
+      if (left) wall!.flutter(left);
+      return Boolean(left);
+    },
+    () => {
+      if (!goat?.here || goat.busy) return false;
+      goat.bleat(0.35);
+      return true;
+    },
+    () => {
+      push(0.35 * (Math.random() < 0.5 ? -1 : 1));
+      playing()?.say("creak", 0.25);
+      return true;
+    },
+    () => {
+      extras?.touch("mobile");
+      return true;
+    },
+  ]);
   const playing = () => (unheard ? null : voice?.playing ?? null);
   /** Frames until the shadows are drawn again, on a machine that can't do it every time. */
   let shadowIn = 0;
@@ -308,9 +340,14 @@ export const createRoom = (): RoomWorld => {
     extras = createExtras(things, light.uniforms, (what, strong) => playing()?.say(what, strong));
     extras.addTo(solid, still);
     geometries.push(extras);
-    const sheet = createSheet(things);
-    solid.add(sheet.mesh);
-    geometries.push(sheet);
+    const held = createSheet(things);
+    solid.add(held.mesh);
+    geometries.push(held);
+    wall = createSecretsWall(things, (what, strong) => playing()?.say(what, strong));
+    still.add(wall.root);
+    goat = createRoomGoat(things, calling);
+    goat.addTo(solid);
+    geometries.push(wall, goat);
     toys = createThingsToHold(things, stool.position, (what, hard) => {
       const play = playing();
       if (what === "glass") play?.say("tap", Math.min(hard + 0.4, 1));
@@ -327,8 +364,20 @@ export const createRoom = (): RoomWorld => {
       feet: his,
       stool: createStool(stool, ade),
       prayer: createPrayerSteps(ade, { mat: mats[0], on: spots.pray, kept: new Vector3(-25.2, FLOOR + 6.3, -34), keptTurn: Math.PI / 2, from: [-16.4, -34], face: -Math.PI / 2 }),
-      quran, sister, sheet, bedding: extras.bedding,
+      quran, sister, sheet: held, bedding: extras.bedding,
       lantern: (on) => void (on !== burning && turnLantern()),
+      goat: () => {
+        found("room-goat");
+        staring = 4.5;
+        goat!.comeIn();
+      },
+      honk: () => hintAt("danfo"),
+      secret: () => {
+        const left = wall!.unfinished();
+        if (!left) return null;
+        hintAt(left);
+        return wall!.at(left).clone();
+      },
     }, playing);
     // His cap spends the night beside his pillow.
     for (const part of ade.cap.children as Mesh[]) {
@@ -360,7 +409,11 @@ export const createRoom = (): RoomWorld => {
     ade.beside = both ? hisEyes.setFromMatrixPosition(small.head.matrixWorld) : null;
     small.beside = herEyes.setFromMatrixPosition(ade.head.matrixWorld);
     small.watch = life!.spectacle;
-    ade.watch = life!.spectacle ?? (both && sister!.worthWatching ? hisEyes : null);
+    goat!.update(step, eye);
+    if (life!.still || sister!.abed) goat!.leave();
+    staring -= step;
+    wall!.update(step);
+    ade.watch = life!.spectacle ?? (staring > 0 && staring < 3.6 && goat!.here ? goat!.head : null) ?? (both && sister!.worthWatching ? hisEyes : null);
     ade.update(step, noticed > 0 ? point : null, eye);
     const h = ((hour % 24) + 24) % 24;
     sister!.update(step, noticed > 0 ? point : null, eye, h > 21.5 || h < 5.2);
@@ -403,6 +456,7 @@ export const createRoom = (): RoomWorld => {
   };
   /** Never found quite the same twice running. */
   const arrive = (): void => {
+    wall?.refresh();
     if (!life || !sister || resume()) return;
     visit = chooseVisit(hour);
     behind = 0;
@@ -411,6 +465,7 @@ export const createRoom = (): RoomWorld => {
     life.find(visit.ade, hour, visit.into);
     company = sister.beside ? 1 : 0;
     extras?.set({ tent: visit.name === "tent", washing: visit.washing, drawings: visit.drawings, bulb: visit.outage });
+    goat?.put(visit.goat);
     power.on = visit.outage;
     power.bright = visit.outage ? 1 : 0;
     power.next = visit.outage ? time + 11 + 8 * Math.random() : Infinity;
@@ -497,9 +552,15 @@ export const createRoom = (): RoomWorld => {
     const toy = toys?.find(eye, way);
     const other = extras?.find(eye, way);
     if (other && (!met || other.far < met.at.distanceTo(eye)) && (!toy || other.far < toy.far)) return { what: other.what, at: other.at };
+    const beast = goat?.find(eye, way);
+    if (beast && (!met || beast.far < met.at.distanceTo(eye)) && (!toy || beast.far < toy.far)) return { what: "goat", at: beast.at };
     // On his lap, a thing still belongs to whichever is nearer.
     if (toy && (!met || toy.far < met.at.distanceTo(eye) + 0.6)) return { what: toy.name, at: toy.at };
-    return met ? { what: met.part, at: met.at } : null;
+    if (met) return { what: met.part, at: met.at };
+    const paper = wall?.find(eye, way);
+    if (!paper) return null;
+    sheet = paper.of;
+    return { what: "sheet", at: paper.at };
   };
   const push = (hard: number): void => {
     swing.vx += hard;
@@ -513,12 +574,28 @@ export const createRoom = (): RoomWorld => {
     burning = !burning;
     byHand = true;
   };
+  /** Its drawing stirs, and you hear a little of whatever it is. */
+  const hintAt = (what: Secret): void => {
+    wall?.flutter(what);
+    const heard = calling();
+    if (what === "danfo") heard?.horn(-0.4, 0.35);
+    else if (what === "thief") heard?.pop(0.5, true);
+    else if (what === "coconut-crab") playing()?.say("thump", 0.35);
+    else heard?.bleat(what === "room-goat" ? -0.7 : 0.6, 0.3);
+  };
   /** What a tap does. */
   const touch = (what: What, at: Vector3): void => {
     life?.company(what === "ear");
-    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "door"].includes(what)) sister.slighted();
+    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "door", "goat", "sheet"].includes(what)) sister.slighted();
     if (isToy(what)) return void life?.take(what);
     if (what === "door") return life?.call();
+    // Not a horn or a bleat to be heard while he prays, or sleeps.
+    if (what === "sheet") return void (sheet && !life?.still && hintAt(sheet));
+    if (what === "goat") {
+      found("room-goat");
+      staring = 4;
+      return goat?.poke();
+    }
     if (sister && whose === sister.child) {
       if (sister.abed && !life?.abed) return sister.wake();
       return void sister.poke(what === "ear" ? "head" : what as Part, at);
@@ -593,7 +670,7 @@ export const createRoom = (): RoomWorld => {
   /** Your hand's shadow, wherever you are pointing on the walls. */
   const shadeHand = (dt: number, hand: { x: number; y: number } | null, shut: boolean): void => {
     const to = puppets.uHand.value;
-    const want = hand && lampNow() > 0.4 && (over === null || over === "lantern") && !(grip && isToy(grip.what)) ? 0.9 : 0;
+    const want = hand && lampNow() > 0.4 && (over === null || over === "lantern" || over === "sheet") && !(grip && isToy(grip.what)) ? 0.9 : 0;
     to.w += (want - to.w) * (1 - Math.exp(-dt / 0.15));
     if (to.w < 0.015 && !want) to.w = 0;
     to.z += ((shut ? 1 : 0) - to.z) * (1 - Math.exp(-dt / 0.07));
@@ -757,12 +834,14 @@ export const createRoom = (): RoomWorld => {
       return byHand && !burning && power.bright < 0.1;
     },
     get moving() {
-      return (ade?.busy ?? false) || (sister?.here ? sister.child.busy : false) || (toys?.moving ?? false) || (extras?.moving ?? false) || puppets.uPuppetMore.value.y > 0;
+      return (ade?.busy ?? false) || (sister?.here ? sister.child.busy : false) || (toys?.moving ?? false) || (extras?.moving ?? false) || (goat?.busy ?? false) || (wall?.busy ?? false) || puppets.uPuppetMore.value.y > 0;
     },
     init(context) {
       ctx = context;
       voice = context.audio.add(createRoomVoice);
       voice.rest(asleep);
+      calls = context.audio.add(createCalls);
+      calls.rest(asleep);
       document.addEventListener("visibilitychange", onHide);
       return build(context);
     },
@@ -787,6 +866,7 @@ export const createRoom = (): RoomWorld => {
       lantern.localToWorld(lampAt.set(0, FLAME, 0));
 
       handle(step, state, skills);
+      fidgets.update(step, !state.active && behind <= 0 && !life.still && !life.listening && !(sister?.abed ?? false));
       tend(step);
       setLight();
       if (behind > 0) catchUp();
@@ -816,12 +896,14 @@ export const createRoom = (): RoomWorld => {
         peek.x = peek.y = peek.tx = peek.ty = 0;
       } else dress();
       voice?.rest(on);
+      calls?.rest(on);
     },
     dispose() {
       document.removeEventListener("visibilitychange", onHide);
       life?.dispose();
       toys?.dispose();
       voice?.dispose();
+      calls?.dispose();
       sister?.child.dispose();
       ade?.dispose();
       light?.dispose();

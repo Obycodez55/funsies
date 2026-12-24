@@ -1,7 +1,9 @@
 import { Mesh, PlaneGeometry, Vector3 } from "three";
 import { physicalScreenCm } from "../core/camera";
+import { IS_TOUCH } from "../shared/device";
 import { clamp, smooth } from "../shared/math";
 import type { AppContext, FrameState, Skill, ViewportSize } from "../shared/types";
+import { createFidgets } from "./fidgets";
 import type { Gestures } from "./gestures";
 import type { createHandCursors } from "./hand-cursors";
 import type { createIslandWorld } from "./island";
@@ -100,6 +102,8 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
     turnPull = 0;
   };
 
+  const fidgets = createFidgets([sea.peek]);
+
   return {
     /** On the way in or out, or down there: the dive has the hands and keys. */
     get active(): boolean {
@@ -129,7 +133,7 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
       askedFor = island.waterAt(at.x, at.y) ?? askedFor;
     },
 
-    steer(dt: number, { commands = [], pointer = false }: FrameState, { zoom, middle, hand, holding, hands: seen, active }: Gestures): void {
+    steer(dt: number, { commands = [], pointer = false, active: awake = false }: FrameState, { zoom, middle, hand, holding, hands: seen, active }: Gestures): void {
       const travelling = passage.travelling || passage.way < 1;
       const settled = !travelling;
       const grips = settled && holding && hand !== null;
@@ -162,8 +166,14 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
       if (below) sea.feel(dt, zoom === null ? [seen[0] ?? null, seen[1] ?? null] : [null, null]);
       const over = settled && hand && !grip ? sea.over(hand.x, hand.y) : null;
       const alive = over === "jelly" || over === "octopus" || over === "whale";
-      pointers.show(settled && !pointer ? seen : [], active, alive);
-      ctx.renderer.domElement.style.cursor = !settled || !pointer ? "" : grip === "surface" || over === "surface" ? "ew-resize" : grip ? "grabbing" : alive ? "pointer" : "grab";
+      const open = !holding && zoom === null && hand !== null;
+      // A mouse left lying still is still a mouse.
+      const waiting = sea.stolen === "arrow" && !pointer && !seen.some(Boolean);
+      sea.tempt(waiting ? "arrow" : !pointer ? (open ? "print" : null) : IS_TOUCH ? (grip === "octopus" ? "print" : null) : open ? "arrow" : null, settled);
+      const stolen = sea.stolen;
+      fidgets.update(dt, settled && !awake && !seen.some(Boolean));
+      pointers.show(settled && !pointer ? seen.map((it, i) => (stolen && i === active ? null : it)) : [], active, alive);
+      ctx.renderer.domElement.style.cursor = stolen === "arrow" ? "none" : !settled || !pointer ? "" : grip === "surface" || over === "surface" ? "ew-resize" : grip ? "grabbing" : alive ? "pointer" : "grab";
 
       const sideways = commands.some(({ type }) => type === "around");
       for (const command of commands) {

@@ -9,7 +9,7 @@ export const ASKS = {
   whale: "make the shadow of a whale or a big fish",
   saturn: "make the shadow of a planet, talk of space, stars or Saturn",
   sister: "call Ajoke, his little sister, or ask where she is",
-  draw: "have Ajoke draw something or show a drawing",
+  draw: "have Ajoke draw something new, or show the one she is doing",
   five: "high five, shake hands, well done",
   hello: "a greeting or a goodbye, in any language, or asking his name or how he is",
   laugh: "a joke, something silly, tickling, praise or love for him",
@@ -17,6 +17,9 @@ export const ASKS = {
   sleep: "go to sleep, he looks tired, good night",
   light: "light the lantern, it is too dark",
   dark: "put the lantern out, turn off the light",
+  goat: "anything about a goat, or who ate or tore the drawing",
+  danfo: "anything about a danfo, a bus, a horn or driving",
+  secret: "ask what to do now, what else there is to see or find, where the secrets are, or about the drawings on the wall",
 } as const;
 export type Ask = keyof typeof ASKS;
 

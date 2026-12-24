@@ -449,12 +449,11 @@ const addHouse = (solid: Solid): void => {
   box(window.width, low, 0.2, window.x, low / 2, front, paint, new Euler(), KIND.wall);
   box(window.width, top - high, 0.2, window.x, (top + high) / 2, front, paint, new Euler(), KIND.wall);
 
-  // The frame, a sill, and shutters standing open.
+  // The frame and a sill. The shutters hang loose, so they are made apart.
   const wood = 0x5d4a3a;
   const face = depth / 2;
   for (const s of [-1, 1]) {
     box(0.1, window.height + 0.2, 0.14, window.x + s * (window.width / 2 + 0.03), window.y, face, wood);
-    box(0.52, window.height + 0.08, 0.06, window.x + s * (window.width / 2 + 0.29), window.y, face + 0.13, 0x3f7a78, new Euler(0, s * -0.42, 0));
   }
   box(window.width + 0.2, 0.1, 0.14, window.x, high + 0.03, face, wood);
   box(window.width + 0.5, 0.09, 0.34, window.x, low - 0.03, face + 0.1, wood);
@@ -640,6 +639,13 @@ export const PALMS: Array<[number, number, number, [number, number], number]> = 
   [-27.4, -20.5, 9.4, [-3.0, 0.8], 17], [-25.6, -24, 7.2, [-1.8, -1.2], 15], [16.6, -39.5, 9.8, [3.4, -1.0], 17], [13.8, -42.4, 7.6, [1.6, -2.0], 15],
   [-5.6, -60.4, 9.2, [1.4, -3.0], 17], [-22.6, -61.4, 8.4, [-1.6, -2.6], 16],
 ];
+/** One of the pair on the lit window, from its hinge out to the left (-1) or right. */
+export const buildShutter = (side: number): BufferGeometry => {
+  const solid = createSolid();
+  solid.add(new BoxGeometry(0.52, HOUSE.window.height + 0.08, 0.06), new Matrix4().makeTranslation(side * 0.26, 0, 0), 0x3f7a78, KIND.plain);
+  return solid.finish();
+};
+
 /** The top of each: where the coconuts hang. */
 export const CROWNS = PALMS.map(([x, z, tall, [dx, dz]]) => new Vector3(x + dx, SEA_Y + land(x, z) - 0.15 + tall, z + dz));
 

@@ -35,7 +35,7 @@ const TWELFTH = 0.145;
 const KIND: Record<Animal, number> = { bird: 1, octopus: 2, whale: 3, saturn: 4, hers: 5 };
 
 /** What Ade does with himself: what he is given, what he hears, and what he gets up to when you leave him be. */
-export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void }, voice: () => Playing | null) => {
+export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; secret: () => Vector3 | null }, voice: () => Playing | null) => {
   const { feet, stool, prayer, quran, sister, bedding } = home;
   const later: Array<{ at: number; run: () => void }> = [];
   let time = 0;
@@ -59,6 +59,8 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
   let mayUnderstand = false;
   /** What you asked for, until there is a gap to do it in, and what stops the asking. */
   let wish: Ask | null = null;
+  /** Something he wants you to look at. */
+  let glance: Vector3 | null = null;
   let asking: AbortController | null = null;
   /** How often he has said something back, and how he last got it wrong. */
   let said = 0;
@@ -229,6 +231,21 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     sleep: () => ade.start("sleep"),
     light: () => home.lantern(true),
     dark: () => home.lantern(false),
+    // He hasn't seen one. It is right behind him.
+    goat: () => {
+      ade.start("shrug");
+      home.goat();
+    },
+    danfo: () => {
+      ade.start("giggle");
+      home.honk();
+    },
+    secret: () => {
+      glance = home.secret();
+      if (!glance) return ade.start("proud");
+      ade.start("look", "R", 3.5);
+      after(3.6, () => (glance = null));
+    },
   };
   /** Does what you asked, then listens again. */
   const grant = (ask: Ask): void => {
@@ -560,6 +577,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     /** What there is to watch: a shadow on the wall, or something in the air. */
     get spectacle(): Vector3 | null {
       if (seen.y > -90) return seen;
+      if (glance) return glance;
       for (const what of ["ball", "orange"] as const) {
         const { mode, mesh } = things.props[what];
         if (mesh.visible && (mode === "fly" || mode === "loose" || (sister.gaming && mode === "his"))) return mesh.position;
@@ -582,6 +600,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     /** How you find him. */
     find(how: "praying" | "reading" | "teaching" | "book" | "drum" | "idle" | "asleep" | "abed", hour: number, into = 3 + 9 * Math.random()): void {
       later.length = 0;
+      glance = null;
       hush();
       putDown();
       ade.start("idle");

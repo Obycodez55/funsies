@@ -375,6 +375,8 @@ export const createOctopus = (shared: Uniforms) => {
   let fear = 0;
   let joy = 0;
   let awake = 0;
+  /** Still having a look at you, for this long. */
+  let peep = 0;
   let since = -1;
   let pokes = 0;
   let blinkIn = 2;
@@ -509,6 +511,25 @@ export const createOctopus = (shared: Uniforms) => {
     get busy(): boolean {
       return busy > 0;
     },
+    /** Which way the arm it holds you with goes, and where the end of it is. Null while it holds nothing. */
+    grip(to: Vector3): -1 | 1 | null {
+      if (!stuck || holding < 0) return null;
+      const { x, y, z } = arms[holding * POINTS + POINTS - 3]!;
+      to.set(x, y, z);
+      return holding === 0 ? 1 : -1;
+    },
+    /** Lifts its head for a look at you, when it thinks you aren't looking. False if it is up already. */
+    peek(): boolean {
+      if (awake > 0.15 || hideFor > 0) return false;
+      peep = 2.6;
+      blinkIn = 1.1;
+      return true;
+    },
+    /** Pleased with itself. */
+    delight(): void {
+      joy = 1;
+      busy = 3;
+    },
     take(): typeof events {
       return events.splice(0);
     },
@@ -541,9 +562,10 @@ export const createOctopus = (shared: Uniforms) => {
     },
     /**
      * `closeness`: your distance now, in the same units throughout. `finger`: a hand
-     * near it, on the glass. `face`: the point of the glass in front of you.
+     * near it, on the glass. `face`: the point of the glass in front of you. `carry`:
+     * where it is taking something it has hold of.
      */
-    update(dt: number, { eye, distance, closer, finger, face, front, night }: { eye: Vector3; distance: number; closer: number; finger: Vector3 | null; face: Vector3; front: Vector3; night: number }): void {
+    update(dt: number, { eye, distance, closer, finger, face, front, night, carry }: { carry: Vector3 | null; eye: Vector3; distance: number; closer: number; finger: Vector3 | null; face: Vector3; front: Vector3; night: number }): void {
       time += dt;
       busy = Math.max(busy - dt, 0);
       if (usual === 0) usual = last = distance;
@@ -560,14 +582,15 @@ export const createOctopus = (shared: Uniforms) => {
       fear = mixTo(fear, hideFor > 0.9 ? 1 : 0, dt, hideFor > 0.9 ? 0.06 : 0.7);
       joy = mixTo(joy, 0, dt, 1.6);
 
-      const interest = hideFor > 0 ? 0 : Math.max(near, finger ? 0.8 : 0);
+      const interest = hideFor > 0 ? 0 : Math.max(near, finger || carry ? 0.8 : 0);
       if (interest > 0.35 && !knows) {
         knows = true;
         busy = 3;
         blinkIn = 0.35;
         events.push("notice");
       } else if (interest < 0.05 && awake < 0.12) knows = false;
-      awake = mixTo(awake, Math.max(interest, joy * 0.8), dt, interest > awake ? 0.35 : 1.9);
+      peep = hideFor > 0 ? 0 : Math.max(peep - dt, 0);
+      awake = mixTo(awake, Math.max(interest, joy * 0.8, peep > 0 ? 0.4 : 0), dt, interest > awake ? 0.35 : peep > 0 ? 0.6 : 1.9);
       if (interest > 0.15 || awake > 0.2 || fear > 0.05 || inkAge < 3) busy = Math.max(busy, 0.5);
       sureFor = interest > 0.55 ? sureFor + dt : Math.max(sureFor - dt * 2, 0);
 
@@ -577,7 +600,7 @@ export const createOctopus = (shared: Uniforms) => {
       own.uBreath.value = 0.045 * breath + 0.02 * joy;
       a.copy(OCTOPUS_AT);
       a.y += SIZE * lerp(0.30, 0.80, awake) + 0.06 * breath;
-      b.copy(finger ?? face).sub(a);
+      b.copy(carry ?? finger ?? face).sub(a);
       a.x += clamp(b.x * 0.16, -1.5, 1.2) * awake;
       a.y += clamp(b.y * 0.10, -0.2, 0.9) * awake;
       a.z += 1.5 * awake;
@@ -597,8 +620,8 @@ export const createOctopus = (shared: Uniforms) => {
         glanceIn = 1.2 + 3 * Math.random();
         glance.set(Math.random() * 1.6 - 1.1, Math.random() * 0.5 - 0.1, 1).normalize();
       }
-      const looks = smooth(0.06, 0.3, Math.max(near, finger ? 1 : 0, awake, fear));
-      c.copy(finger && hideFor <= 0 ? finger : eye);
+      const looks = smooth(0.06, 0.3, Math.max(near, finger || carry || peep > 0 ? 1 : 0, awake, fear));
+      c.copy(hideFor <= 0 ? carry ?? finger ?? eye : eye);
       watching.lengthSq() === 0 ? watching.copy(c) : watching.lerp(c, 1 - Math.exp(-dt / 0.08));
       d.copy(watching).sub(b.set(0, 1.1 * SIZE, 0.6 * SIZE).add(at)).normalize();
       c.copy(d).lerp(glance, 1 - looks).normalize();
@@ -629,10 +652,10 @@ export const createOctopus = (shared: Uniforms) => {
       holdFor -= dt;
       restFor -= dt;
       // Stroking its head is nice as it is. No need to put an arm in the way.
-      const stroked = finger !== null && Math.hypot(finger.x - at.x, finger.y - at.y - 1) < 2.3;
-      const wants = hideFor <= 0 && !stroked && (finger !== null || (sureFor > 1.1 && restFor < 0));
+      const stroked = !carry && finger !== null && Math.hypot(finger.x - at.x, finger.y - at.y - 1) < 2.3;
+      const wants = hideFor <= 0 && !stroked && (carry !== null || finger !== null || (sureFor > 1.1 && restFor < 0));
       if (wants) {
-        a.copy(finger ?? face);
+        a.copy(carry ?? finger ?? face);
         b.copy(at).addScaledVector(d.set(0, 1, 0), 0.3);
         a.sub(b);
         a.setLength(Math.min(a.length(), REACH)).add(b);
@@ -644,11 +667,11 @@ export const createOctopus = (shared: Uniforms) => {
           target.copy(a);
           aims[holding]!.copy(a);
         }
-        target.lerp(a, 1 - Math.exp(-dt / (finger ? 0.13 : 0.6)));
+        target.lerp(a, 1 - Math.exp(-dt / (carry ? 0.16 : finger ? 0.13 : 0.6)));
         aims[holding]!.copy(target);
       }
       // It lets go now and then, and takes hold again.
-      if (holding >= 0 && (!wants || (!finger && holdFor < 0))) {
+      if (holding >= 0 && (!wants || (!finger && !carry && holdFor < 0))) {
         holding = -1;
         restFor = 1.6 + 2 * Math.random();
       }

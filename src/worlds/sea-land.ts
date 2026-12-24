@@ -179,7 +179,7 @@ const settled = (danfo: Matrix4): BufferGeometry => {
 };
 
 /** Words painted along its side by hand, as every danfo has. */
-const paintSign = (): CanvasTexture => {
+export const paintSign = (): CanvasTexture => {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [512, 96];
   const pen = canvas.getContext("2d")!;
@@ -369,7 +369,7 @@ export const createSeabed = (uniforms: Uniforms, software: boolean): ShaderMater
 });
 
 /** The danfo's own space: x runs from tail to nose, y up from the ground, z across. */
-const LONG = 11.4, TALL = 4.6, WIDE = 4.3;
+export const LONG = 11.4, TALL = 4.6, WIDE = 4.3;
 const dressed = (geometry: BufferGeometry, kind: number): BufferGeometry => {
   const flat = geometry.index ? geometry.toNonIndexed() : geometry;
   flat.deleteAttribute("uv");
@@ -384,7 +384,8 @@ const rounded = (path: Path, x: number, y: number, w: number, h: number, r: numb
   path.lineTo(x + r, y + h); path.quadraticCurveTo(x, y + h, x, y + h - r);
   path.lineTo(x, y + r); path.quadraticCurveTo(x, y, x + r, y);
 };
-const buildDanfo = (): BufferGeometry => {
+/** aKind as below: 1 its paint, 2 dark, 3 the lamp that works. */
+export const buildDanfo = (): BufferGeometry => {
   const parts: BufferGeometry[] = [];
   const add = (geometry: BufferGeometry, kind: number, at = new Matrix4()): void => void parts.push(dressed(geometry.applyMatrix4(at), kind));
   const side = new Shape();

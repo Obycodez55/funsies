@@ -25,10 +25,13 @@ import {
   Vector3,
 } from "three";
 import type { PerspectiveCamera, WebGLRenderer } from "three";
+import { createCalls } from "../core/calls";
+import type { Voice } from "../core/audio";
 import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { clamp, smooth } from "../shared/math";
+import { find } from "../shared/finds";
 import { spaceBloomProfile } from "../shared/postfx";
 import type { AppContext, Command, HandPose, SceneModule, Skill } from "../shared/types";
 import { createBeacon, createEarthDive, EARTH_FACING } from "./earth-dive";
@@ -45,6 +48,9 @@ import {
   createBlackHole, createComet, createGalaxy, createMeteors, createStars, paintMoon, type Sight,
 } from "./space-sights";
 import { createTravel } from "./travel";
+import { createFidgets } from "./fidgets";
+import { createGoat, plainly } from "./goat";
+import { createSpaceDanfo, DANFO_Z } from "./space-danfo";
 
 /**
  * Space as a shallow box behind the screen, in real centimetres with the glass
@@ -521,6 +527,30 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     moon.scale.setScalar(earth.scale.x * 0.273); // its real size next to Earth
   };
 
+  // ─── What has no business being here ─────────────────────────────────────────
+  const danfo = createSpaceDanfo(halfViewAt(DANFO_Z));
+  foreground.add(danfo.root);
+  // On the Moon's far side, with just its horns over the edge until the Moon comes round to you.
+  moveMoon(0);
+  const goat = createGoat(plainly, () => new MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  for (const mesh of goat.meshes) mesh.castShadow = true;
+  const goatUp = new Vector3(0.62, 0.58, -0.62).normalize().applyQuaternion(moon.quaternion.clone().invert());
+  goat.root.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), goatUp).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 1.9));
+  goat.root.position.copy(goatUp).multiplyScalar(0.985);
+  goat.root.scale.setScalar(0.5);
+  moon.add(goat.root);
+  const [goatAt, goatFacing] = [new Vector3(), new Vector3()];
+  let goatSeen = 0;
+  /** True once each time it comes round to face you, close enough to make out. */
+  const meetGoat = (dt: number, camera: PerspectiveCamera): boolean => {
+    goat.root.getWorldPosition(goatAt);
+    moon.getWorldPosition(goatFacing).sub(goatAt).negate().normalize();
+    const facing = goatFacing.dot(goatAt.sub(camera.position).normalize().negate());
+    const before = goatSeen;
+    goatSeen = facing > 0.12 && travel.nearness(earthStop) > 0.7 ? goatSeen + dt : 0;
+    return before < 0.9 && goatSeen >= 0.9;
+  };
+
   const belt = createBelt(rubble, rubbleEdges, heroDistance, { object: blackHole, streaks: abyss.streaks, flare: abyss.flare });
   /** Big rocks on their way into the black hole, or not yet back from it. */
   const lost = new Map<Object3D, { home: Vector3; size: number; backIn: number }>();
@@ -541,13 +571,17 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const flow = (dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null> = [], holdingHole = false): number => {
     moveMoon(dt);
     bringBack(dt);
+    if (moon.visible) goat.update(dt, camera.position);
+    const movedX = travel.at.x - heroAt.x;
+    // Going down, the belt must not climb over what you came to see, and it
+    // makes room for a planet that has grown past it.
+    const dropY = Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4;
+    danfo.update(dt, movedX, dropY);
     return belt.update(dt, {
       camera,
       hands,
-      movedX: travel.at.x - heroAt.x,
-      // Going down, the belt must not climb over what you came to see, and it
-      // makes room for a planet that has grown past it.
-      dropY: Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4,
+      movedX,
+      dropY,
       hunger: travel.nearness(holeStop),
       holdingHole,
     });
@@ -659,6 +693,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     { object: blackHole, loose: false, solid: 0.45, reach: 0.75 },
     { object: galaxy, loose: false, solid: 0.35, reach: 0.6 },
     ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15, home: object.position.clone(), away: () => lost.has(object) })),
+    { object: danfo.object, loose: true, solid: 4.2, reach: 5.4, away: danfo.away },
   ];
 
   return {
@@ -686,12 +721,18 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     /** Let go of a big rock near the black hole, and it is gone. */
     letGo(rock: Object3D): void {
       if (travel.nearness(holeStop) < 0.6 || lost.has(rock)) return;
-      const home = grabbables.find((g) => g.object === rock)!.home!;
+      const home = grabbables.find((g) => g.object === rock)?.home;
+      // The danfo has survived worse.
+      if (!home) return;
       lost.set(rock, { home, size: rock.scale.x, backIn: Infinity });
       belt.drop(rock, () => lost.set(rock, { ...lost.get(rock)!, backIn: ROCK_GONE_SECONDS }));
     },
     travel,
     earth,
+    moon,
+    danfo,
+    goat,
+    meetGoat,
     /** Earth is in the middle and has come to rest there. */
     get atEarth(): boolean {
       return travel.nearness(earthStop) > 0.985;
@@ -736,6 +777,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       sun.shadow.map?.dispose();
       rubble.dispose();
       nebula.dispose();
+      danfo.dispose();
+      goat.dispose();
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
     },
   };
@@ -773,6 +816,26 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
   let approaching = false;
   let strain = 0;
   const push = createPush(PUSH_NEEDED);
+  let calls: Voice<ReturnType<typeof createCalls>> | null = null;
+  const fidgets = createFidgets([
+    () => {
+      if (!scene || scene.danfo.away()) return false;
+      scene.danfo.hoot();
+      calls?.playing?.horn(-0.3, 0.16);
+      return true;
+    },
+    () => {
+      if (!scene?.moon.visible) return false;
+      scene.goat.bleat();
+      calls?.playing?.bleat(0.4, 0.14);
+      return true;
+    },
+  ]);
+  const hoot = (pan: number): void => {
+    scene?.danfo.hoot();
+    calls?.playing?.horn(pan, 0.8);
+    find("danfo");
+  };
 
   return {
     init(context) {
@@ -782,6 +845,8 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
       scene = createScene(ctx.renderer, ctx.software);
       ctx.scene.add(scene.group);
       sound = createSpaceSound(ctx.audio, scene.places);
+      calls = ctx.audio.add(createCalls);
+      calls.rest(true);
       grab = createGrab(scene.grabbables);
       grabSwitch = createGrabSwitch();
       return scene.ready;
@@ -815,7 +880,8 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
           if (!scene || !grab || !ctx) return;
           if (command.type === "visit") {
             const object = grab.at(command.x, command.y, ctx.camera);
-            if (object === scene.earth && scene.atEarth) goIn();
+            if (object === scene.danfo.object) hoot(command.x);
+            else if (object === scene.earth && scene.atEarth) goIn();
             else if (object === scene.blackHole && scene.atHole) {
               scene.feed();
               sound?.toss(0.7, 0);
@@ -834,6 +900,13 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
         };
         commands.forEach(run);
         if (thrown) scene?.letGo(thrown.object);
+        if (grabbed && scene && events.held === scene.danfo.object) hoot(grabbed.pan);
+        fidgets.update(dt, way === 0 && away === 0 && !active && !hands?.some(Boolean));
+        if (scene && way === 0 && away === 0 && scene.meetGoat(dt, ctx.camera)) {
+          find("moon-goat");
+          scene.goat.bleat();
+          calls?.playing?.bleat(0.3, 0.55);
+        }
         if (scene && way === 0) {
           const { past, swallowed } = scene.move(dt, ctx.camera, hands ?? [], events);
           if (swallowed > 0.5) {
@@ -895,6 +968,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
     dispose() {
       scene?.dispose();
       sound?.dispose();
+      calls?.dispose();
       grab?.dispose();
       grabSwitch?.dispose();
       ctx?.setBloom(null);
