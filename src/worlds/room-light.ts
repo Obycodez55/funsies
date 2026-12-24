@@ -1,4 +1,4 @@
-import { Color, DepthTexture, LessEqualCompare, LinearFilter, Matrix4, OrthographicCamera, PerspectiveCamera, type Scene, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget } from "three";
+import { type Object3D, type SkinnedMesh, Color, DepthTexture, LessEqualCompare, LinearFilter, Matrix4, OrthographicCamera, PerspectiveCamera, type Scene, ShaderMaterial, Vector2, Vector3, Vector4, WebGLRenderTarget } from "three";
 import type { AppContext } from "../shared/types";
 import { IS_TOUCH } from "../shared/device";
 import { type Face, SHAPE } from "./ade-look";
@@ -209,6 +209,15 @@ export const createRoomLight = (software: boolean, face: Face) => {
     uniforms,
     ready(context: AppContext): void {
       context.renderer.initRenderTarget(target);
+    },
+    /** Builds what the shadows are drawn with: one kind for what has bones, one for the rest. */
+    async build(context: AppContext, solid: Object3D): Promise<void> {
+      let boned: SkinnedMesh | null = null;
+      solid.traverse((object) => {
+        if ((object as SkinnedMesh).isSkinnedMesh) boned ??= (object as SkinnedMesh).clone(false);
+      });
+      if (boned) (boned as SkinnedMesh).material = depth;
+      await context.build(depth, ...(boned ? [boned] : []));
     },
     /** Draws whatever throws a shadow, as the light sees it. */
     cast({ renderer }: AppContext, solid: Scene, at: Vector3): void {

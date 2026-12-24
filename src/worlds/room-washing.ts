@@ -20,7 +20,7 @@ const HANGS = [
 const BASIN = { x: -6.5, z: -48.5 };
 const FALLS = 0.75;
 
-export const createRoomWashing = (things: ShaderMaterial, solid: Group, drip: () => void) => {
+export const createRoomWashing = async (things: ShaderMaterial, solid: Group, drip: () => void, breathe: () => Promise<void>) => {
   const shapes: BufferGeometry[] = [];
   const add = (shape: BufferGeometry, to: Group): Mesh => {
     shapes.push(shape);
@@ -35,7 +35,9 @@ export const createRoomWashing = (things: ShaderMaterial, solid: Group, drip: ()
   const drop = washingLine(stock);
   add(stock.finish(), wet);
 
-  const soaked = CLOTHS.map(([, , , colour], i) => {
+  const soaked: Array<{ cloth: Mesh; puddle: Mesh; bead: Mesh; x: number; hem: number; next: number; fell: number }> = [];
+  for (const [i, [, , , colour]] of CLOTHS.entries()) {
+    await breathe();
     const { x, shape, wide, tall } = HANGS[i]!;
     const own = createStock();
     hung(own, shape, wide, tall, x, drop(x), 0.05, new Color(colour).multiplyScalar(0.55).getHex(), KIND.cloth, i + 5);
@@ -47,14 +49,16 @@ export const createRoomWashing = (things: ShaderMaterial, solid: Group, drip: ()
     const bead = createStock();
     bead.add(new SphereGeometry(0.17, 8, 6).scale(1, 1.5, 1), null, 0x9fb4bd, KIND.clay);
     const drop_ = add(bead.finish(), floor);
-    return { cloth, puddle, bead: drop_, x, hem: LINE.y + drop(x) - tall, next: 1 + i * 0.7, fell: Infinity };
-  });
+    soaked.push({ cloth, puddle, bead: drop_, x, hem: LINE.y + drop(x) - tall, next: 1 + i * 0.7, fell: Infinity });
+  }
 
   stock = createStock();
   stock.add(new CylinderGeometry(4.0, 3.0, 1.9, 36, 1, true), spot(BASIN.x, FLOOR + 1.0, BASIN.z), 0xe6e2d6, KIND.paint);
   stock.add(new TorusGeometry(4.0, 0.16, 8, 40), spot(BASIN.x, FLOOR + 1.95, BASIN.z, Math.PI / 2), 0x2a4f9a, KIND.paint);
   add(stock.finish(), dry);
-  const folded = CLOTHS.map(([, , , colour], i) => {
+  const folded: Mesh[] = [];
+  for (const [i, [, , , colour]] of CLOTHS.entries()) {
+    await breathe();
     const own = createStock();
     const [w, d] = [2.35 - 0.1 * (i % 2), 1.75 - 0.08 * (i % 3)];
     // Thicker at the fold, along the front.
@@ -64,8 +68,8 @@ export const createRoomWashing = (things: ShaderMaterial, solid: Group, drip: ()
     }, [-2.8, -0.6, -2.3], [2.8, 0.6, 2.3], 0.2), null, colour, KIND.cloth);
     const one = add(own.finish(), dry);
     one.rotation.y = 0.12 * Math.sin(i * 2.3 + 1);
-    return one;
-  });
+    folded.push(one);
+  }
 
   let time = 0;
   let drips = false;

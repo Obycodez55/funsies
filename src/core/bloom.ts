@@ -32,6 +32,7 @@ export const createBloom = () => {
 
   return {
     texture: output.texture,
+    materials: [pass.materialHighPassFilter, ...pass.separableBlurMaterials, pass.compositeMaterial] as Material[],
 
     setProfile({ strength, radius, threshold }: BloomProfile): void {
       pass.compositeMaterial.uniforms.bloomStrength!.value = strength;

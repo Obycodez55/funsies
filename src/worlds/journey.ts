@@ -8,13 +8,13 @@ import { createClouds } from "./clouds";
 import { COVERED_AT, createRig } from "./fall-path";
 import { createGestures, type Gestures } from "./gestures";
 import { createHandCursors } from "./hand-cursors";
-import { createDive, type Dive } from "./dive";
+import type { Dive } from "./dive";
 import { ISLAND_GUIDE, SEA_GUIDE, SPACE_GUIDE } from "./guides";
-import { createIslandWorld, type Grip } from "./island";
+import type { createIslandWorld, Grip } from "./island";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
 import { createSpaceWorld } from "./space";
-import { createWayIn, type WayIn } from "./way-in";
+import type { WayIn } from "./way-in";
 import { physicalScreenCm } from "../core/camera";
 
 /** Try others with ?fall=<seconds>. */
@@ -25,6 +25,9 @@ const PULL_NEEDED = Math.log(1.5);
 const TURN_NEEDED = Math.log(1.25);
 /** The next place is made ready once things have settled down after loading. */
 const PREPARE_AFTER_SECONDS = 2.5;
+/** If its code could not be fetched, how long before trying again. */
+const RETRY_SECONDS = 5;
+const fetchBeyond = () => import("./beyond");
 /** On the way in: how long to stay among the stars for the camera question, and for a slow connection. */
 const ANSWER_SECONDS = 12;
 const LOADING_SECONDS = 20;
@@ -58,6 +61,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let ready = false;
   let preparing = false;
   let age = 0;
+  let retryAt = 0;
+  let fetching = false;
   /** When you last asked to go down before it was ready. */
   let askedAt = -Infinity;
 
@@ -113,9 +118,18 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     if (!ctx || preparing) return;
     preparing = true;
     const { scene } = ctx;
+    const beyond = await fetchBeyond().catch((error: unknown) => {
+      console.warn("[journey] could not fetch the island yet:", error);
+      return null;
+    });
+    if (!beyond || !ctx) {
+      preparing = false;
+      retryAt = age + RETRY_SECONDS;
+      return;
+    }
     clouds ??= createClouds(rig, ctx.camera, clock);
-    const next = createIslandWorld();
-    await next.init(ctx);
+    const next = beyond.createIslandWorld();
+    await Promise.all([next.init(ctx), ctx.build(clouds.march)]);
     if (!ctx) return next.dispose();
     next.sleep(true);
     next.resize(size);
@@ -124,13 +138,13 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     scene.add(clouds.mesh);
     clouds.draw(ctx.renderer, 1, 0);
     clouds.mesh.visible = false;
-    await Promise.all([ctx.warm(clouds.mesh), ctx.warm(next.root)]);
+    await Promise.all([ctx.warm(clouds.mesh), next.rehearse()]);
     preparing = false;
     if (!ctx) return next.dispose();
     island = next;
-    dive = createDive(ctx, next, pointers);
+    dive = beyond.createDive(ctx, next, pointers);
     dive.resize(size);
-    wayIn = createWayIn(ctx, next);
+    wayIn = beyond.createWayIn(ctx, next);
     wayIn.resize(size);
     ready = true;
   };
@@ -389,13 +403,18 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       if (!ctx) return;
       age += dt;
       clock.value += dt;
+      if (!fetching && space.ready) {
+        // Nothing else is coming in now, so this can. If it fails, `prepare` asks again.
+        fetching = true;
+        fetchBeyond().catch(() => undefined);
+      }
       if (arrival) {
         // Nothing moves while you read the first page, so use the time.
-        if (!arrival.going && space.ready && !ready && !preparing && age > PREPARE_AFTER_SECONDS) void prepare();
+        if (!arrival.going && space.ready && !ready && !preparing && age > Math.max(PREPARE_AFTER_SECONDS, retryAt)) void prepare();
         return comeIn(dt, state);
       }
       const asked = clock.value - askedAt < REMEMBER_SECONDS;
-      if (!ready && !preparing && (asked || age > PREPARE_AFTER_SECONDS)) void prepare();
+      if (!ready && !preparing && age > Math.max(asked ? 0 : PREPARE_AFTER_SECONDS, retryAt)) void prepare();
       if (state.commands?.some(({ type }) => type !== "enter" && type !== "visit")) askedAt = -Infinity;
       else if (ready && asked) {
         askedAt = -Infinity;

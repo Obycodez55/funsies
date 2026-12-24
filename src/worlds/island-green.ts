@@ -18,6 +18,15 @@ const createRandom = (seed: number) => (): number => {
   return (seed >>> 8) / 0xffffff;
 };
 
+/**
+ * A plant holds two sets of leaves: its own, and fewer, larger ones for its shadow
+ * and its reflection, where nobody could count them.
+ */
+export const thin = (plant: BufferGeometry, on: boolean): void => {
+  const { own, fewer } = plant.userData as { own?: number; fewer?: number };
+  if (own && fewer) plant.setDrawRange(on ? own : 0, on ? fewer : own);
+};
+
 /** Collects leaves, each lit as part of the round of the plant, not as a flat scrap. */
 const createLeaves = () => {
   const position: number[] = [];
@@ -25,6 +34,8 @@ const createLeaves = () => {
   const color: number[] = [];
   const kind: number[] = [];
   const index: number[] = [];
+  /** Where each leaf begins, and the corners that make a simple one of it: foot, sides and tip. */
+  const simple: Array<{ corners: [number, number, number, number]; grow: number }> = [];
   const [p, n] = [new Vector3(), new Vector3()];
   return {
     /**
@@ -48,11 +59,13 @@ const createLeaves = () => {
         for (const [k, w, lit] of [[0.26, 0.86, 0.9], [0.60, 0.80, 1.08]] as const) for (const side of [w, -w]) point(k, side, lit);
         point(1, 0, 1.22);
         index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2, first + 2, first + 3, first + 4, first + 3, first + 5, first + 4);
+        simple.push({ corners: [first, first + 1, first + 2, first + 5], grow: 1.6 });
       } else {
         point(0.42, 1, 1);
         point(0.42, -1, 1);
         point(1, 0, 1.2);
         index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+        simple.push({ corners: [first, first + 1, first + 2, first + 3], grow: Math.SQRT2 });
       }
     },
     /** One long leaf in a strip, bent up on both sides of its middle rib. */
@@ -73,8 +86,30 @@ const createLeaves = () => {
         for (const c of [b, b + 1]) index.push(c - 3, c - 2, c, c - 2, c + 1, c);
       });
     },
-    finish(): BufferGeometry {
+    /** `fewer`: also with every second leaf alone, grown to cover for the one left out. */
+    finish(fewer = false): BufferGeometry {
       const geometry = new BufferGeometry();
+      if (fewer) {
+        const own = index.length;
+        const middle = new Vector3();
+        for (let i = 0; i < simple.length; i += 2) {
+          const { corners, grow } = simple[i]!;
+          const first = position.length / 3;
+          middle.fromArray(position, corners[0] * 3).add(p.fromArray(position, corners[3] * 3)).multiplyScalar(0.5);
+          for (const corner of corners) {
+            p.fromArray(position, corner * 3).sub(middle).multiplyScalar(grow).add(middle);
+            position.push(p.x, p.y, p.z);
+            for (let k = 0; k < 3; k++) {
+              normal.push(normal[corner * 3 + k]!);
+              color.push(color[corner * 3 + k]!);
+            }
+            kind.push(kind[corner * 2]!, kind[corner * 2 + 1]!);
+          }
+          index.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+        }
+        geometry.userData = { own, fewer: index.length - own };
+        geometry.setDrawRange(0, own);
+      }
       geometry.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
       geometry.setAttribute("normal", new BufferAttribute(new Float32Array(normal), 3));
       geometry.setAttribute("aColor", new BufferAttribute(new Float32Array(color), 3));
@@ -114,7 +149,7 @@ const makeTree = (seed: number, clumps: number, perClump: number, size: number, 
       leaves.leaf(at, at.clone().addScaledVector(ahead, size * (0.8 + 0.4 * random())), side, facing, tint, 0.22 * at.y, 0.12, fine);
     }
   }
-  return leaves.finish();
+  return leaves.finish(true);
 };
 
 /** Long arching blades from one root. */
@@ -253,7 +288,7 @@ export const plantIsland = async (leaves: Material, living: Material, software: 
       const mesh = new InstancedMesh(geometry, kind.trunk ? living : leaves, places.length);
       places.forEach((one, i) => mesh.setMatrixAt(i, one));
       mesh.frustumCulled = false;
-      mesh.userData = { fine: !!kind.fine, far: !!kind.far, behind: places === behind };
+      mesh.userData = { fine: !!kind.fine, far: !!kind.far, behind: places === behind, still: true };
       meshes.push(mesh);
     }
     await pause();

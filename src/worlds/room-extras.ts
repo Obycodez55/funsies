@@ -153,7 +153,7 @@ export const washingLine = (stock: Stock): ((x: number) => number) => {
   return drop;
 };
 
-export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) => {
+export const createExtras = async (things: ShaderMaterial, light: Uniforms, say: Say, breathe: () => Promise<void>) => {
   const trash: Array<{ dispose(): void }> = [];
   const [solid, still] = [new Group(), new Group()];
   const mesh = (shape: BufferGeometry, material: ShaderMaterial, to: Group, order = 1): Mesh => {
@@ -180,6 +180,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   const blanket = mesh(stock.finish(), things, solid);
   blanket.position.set(BED_AT.x + 0.2, FLOOR + 5.2, BED_AT.z + 5.6);
 
+  await breathe();
   // ─── His bed: a mattress that rolls away, a pillow, and a blanket ───────────
   stock = createStock();
   stock.add(carved((x, y, z) => {
@@ -187,6 +188,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     return Math.hypot(Math.max(ax, 0), Math.max(az, 0), Math.max(Math.abs(y) - 0.12, 0)) - 0.42 + 0.05 * Math.sin(x * 1.6) * Math.sin(z * 1.4);
   }, [-12.6, -1, -5], [12.6, 1, 5], 0.34), spot(12, 0.55, 0), 0x8fa6b8, KIND.cloth, (p) => 0.6 + 0.4 * clamp(p.y, 0, 1));
   const mattress = mesh(stock.finish(), things, solid);
+  await breathe();
   stock = createStock();
   stock.add(carved((x, y, z) => {
     const pinch = 1 - 0.18 * Math.min(1, (Math.abs(x) / 2.8) * (Math.abs(z) / 3.4));
@@ -194,6 +196,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     return egg(x, y, z, [0, 0, 0], [2.9 * pinch, 1.0, 3.6 * pinch]) + 0.35 * Math.exp(-(x * x + z * z) / 5) * (y > 0 ? 1 : 0) + 0.07 * Math.sin(z * 2 + x);
   }, [-3.4, -1.6, -4.2], [3.4, 1.6, 4.2], 0.28), spot(3.1, 1.75, 0, 0, 0.06, 0.05), 0xe2d6bd, KIND.cloth, () => 0.9);
   const pillow = mesh(stock.finish(), things, solid);
+  await breathe();
   stock = createStock();
   stock.add(carved((x, y, z) => {
     // Over his shoulder, down to his waist, up over his hip, and along his legs, which are drawn up a little.
@@ -232,6 +235,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     kufi,
   };
 
+  await breathe();
   // ─── A tent, made of a bed cloth ───────────────────────────────────────────
   stock = createStock();
   const [peak, reach, deep] = [17.2, 7.0, 10.5];
@@ -263,6 +267,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   tent.position.set(TENT.x, FLOOR, TENT.z);
   tent.rotation.y = -0.16;
 
+  await breathe();
   // ─── Washing ───────────────────────────────────────────────────────────────
   stock = createStock();
   const drop = washingLine(stock);
@@ -274,10 +279,12 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   const washing = mesh(stock.finish(), things, solid);
   washing.position.set(0, 19.5, -37);
 
+  await breathe();
   // ─── Her drawings ──────────────────────────────────────────────────────────
   const drawn = drawings();
   const gallery = mesh(drawn.shape, things, still, 1);
 
+  await breathe();
   // ─── A clock that is right ─────────────────────────────────────────────────
   stock = createStock();
   const [cx, cy, cz] = [BACK_WINDOW.x - 0.1, BACK_WINDOW.y + BACK_WINDOW.high + 3.6, ROOM.back + 0.3];
@@ -303,6 +310,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   };
   const [hourHand, minuteHand, secondHand] = [hand(0.16, 1.05, 0x201812, 0.10), hand(0.11, 1.45, 0x201812, 0.14), hand(0.05, 1.5, 0x9b1d1d, 0.18)];
 
+  await breathe();
   // ─── The planets he made, on a string ──────────────────────────────────────
   const mobile = new Group();
   still.add(mobile);
@@ -342,6 +350,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   const rising = { from: new Vector3(), k: 1 };
   const spin = { a: 0.4, v: 0.1 };
 
+  await breathe();
   // ─── A jar of the sea ──────────────────────────────────────────────────────
   const shaken = { value: 0 };
   const jar = mesh(new LatheGeometry([[0, 0], [1.0, 0.02], [1.15, 0.2], [1.15, 2.3], [0.85, 2.75], [0.85, 3.1], [0.95, 3.15], [0.95, 3.3]].map(([r, y]) => new Vector2(r, y)), 40), new ShaderMaterial({
@@ -369,6 +378,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   }), still, 6);
   jar.position.copy(JAR);
 
+  await breathe();
   // ─── Nail holes in the roof ────────────────────────────────────────────────
   const HOLES: Array<[number, number, number]> = [[-15, -9, 1], [-11.5, -14, 0.7], [-13, -27, 1], [-7.6, -20, 0.8], [-4.5, -30, 0.7], [-9.5, -30.5, 1], [-1.5, -24, 0.8], [2.8, -19, 1], [4.6, -29, 0.7], [7.2, -22.5, 0.9], [8.4, -13, 1.1], [11.5, -28, 0.8], [13.2, -17, 1], [15.8, -24, 0.7], [16, -11, 0.9], [0.8, -31.5, 0.6]];
   const [corner, hole] = [[] as number[], [] as number[]];
@@ -433,6 +443,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       }`,
   }), still, 7);
 
+  await breathe();
   // ─── Dust in the light ─────────────────────────────────────────────────────
   const many = IS_TOUCH ? 40 : 90;
   const motes = new BufferGeometry();
@@ -464,6 +475,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   still.add(dust);
   trash.push(motes, dustLook);
 
+  await breathe();
   // ─── The mosquito net ──────────────────────────────────────────────────────
   const down = { value: 0 };
   const net = mesh(new CylinderGeometry(1, 1, 1, 72, 24, true), new ShaderMaterial({
@@ -509,6 +521,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   }), still, 5);
   net.position.set(BED_AT.x - 0.3, ROOM.top - 0.5, BED_AT.z);
 
+  await breathe();
   // ─── A gecko on the glass, and the moths it is after ───────────────────────
   const gecko = { uStride: { value: 0 }, uBend: { value: 0 }, uTime: light.uTime!, uGlowing: { value: new Vector3() }, uDay: light.uFront!, uLeft: { value: 0 } };
   const lizard = mesh(new PlaneGeometry(4.6, 6.4), new ShaderMaterial({
@@ -587,6 +600,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     }), still, 8),
   }));
 
+  await breathe();
   // ─── A bare bulb ───────────────────────────────────────────────────────────
   const bright = { value: 0 };
   stock = createStock();
@@ -806,4 +820,4 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
   };
 };
 export type Bedding = Extras["bedding"];
-export type Extras = ReturnType<typeof createExtras>;
+export type Extras = Awaited<ReturnType<typeof createExtras>>;

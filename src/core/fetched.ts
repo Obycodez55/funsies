@@ -1,9 +1,11 @@
+import { fileAt } from "../shared/files";
+
 /** Sounds fetched only when they are first wanted, and only once. */
 const fetched = new Map<string, Promise<ArrayBuffer>>();
 export const bring = (path: string): Promise<ArrayBuffer> => {
   let file = fetched.get(path);
   if (!file) {
-    file = fetch(path).then((reply) => {
+    file = fetch(fileAt(path)).then((reply) => {
       if (!reply.ok) throw new Error(reply.statusText);
       return reply.arrayBuffer();
     });

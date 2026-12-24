@@ -1,6 +1,8 @@
-// @ts-expect-error node types aren't installed; only this dev-server file needs them
-import { mkdir, writeFile } from "node:fs/promises";
-import { defineConfig, loadEnv, type Plugin } from "vite";
+// @ts-expect-error node types aren't installed; only this file needs them
+import { createHash } from "node:crypto";
+// @ts-expect-error as above
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { defineConfig, loadEnv, type Plugin, type UserConfig } from "vite";
 
 declare const process: { env: Record<string, string | undefined>; cwd(): string };
 
@@ -53,13 +55,27 @@ const serveUnderstanding = (key: string | undefined): Plugin => ({
   },
 });
 
-export default defineConfig(({ command, mode }) => {
+/** A short mark for everything in public/, which changes whenever any of it does. */
+const markFiles = async (): Promise<string> => {
+  const hash = createHash("sha256");
+  const entries = (await readdir("public", { recursive: true, withFileTypes: true })) as { name: string; parentPath: string; isFile(): boolean }[];
+  const paths = entries.filter((entry) => entry.isFile()).map((entry) => `${entry.parentPath}/${entry.name}`).sort();
+  for (const path of paths) hash.update(path).update(await readFile(path));
+  return hash.digest("hex").slice(0, 10);
+};
+
+export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
   const env = loadEnv(mode, process.cwd(), "");
   return {
     plugins: [saveMeasurements(), serveUnderstanding(env.GEMINI_API_KEY)],
     // Here, a key is enough. A build understands nothing unless told to, so publishing can't turn it on by accident.
-    define: { __ADE_UNDERSTANDS__: JSON.stringify(command === "serve" ? Boolean(env.GEMINI_API_KEY) : env.ADE_UNDERSTANDS === "1") },
+    define: {
+      __ADE_UNDERSTANDS__: JSON.stringify(command === "serve" ? Boolean(env.GEMINI_API_KEY) : env.ADE_UNDERSTANDS === "1"),
+      __FILES__: JSON.stringify(await markFiles()),
+    },
     worker: { format: "es" },
+    // On its own, so a change of ours doesn't make anyone fetch it again.
+    build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: "three", test: /node_modules[\\/].*three/ }] } } } },
     resolve: { alias: { "@": "/src" } },
   };
 });

@@ -3,6 +3,7 @@ import { physicalScreenCm } from "../core/camera";
 import { createRoomVoice } from "../core/room-sound";
 import type { Voice } from "../core/audio";
 import { type Calls, createCalls } from "../core/calls";
+import { createBreather } from "../shared/breathe";
 import { IS_TOUCH } from "../shared/device";
 import { find as found, hasFound, type Secret } from "../shared/finds";
 import { jupiter, moveJupiter } from "../shared/jupiter";
@@ -84,7 +85,7 @@ export const createRoom = (): RoomWorld => {
   let kite: Mesh | null = null;
   /** How long you have been in here with what he lost. */
   let bringing = 0;
-  let rescued: ReturnType<typeof createRoomWashing> | null = null;
+  let rescued: Awaited<ReturnType<typeof createRoomWashing>> | null = null;
   let calls: Voice<Calls> | null = null;
   let wall: SecretsWall | null = null;
   let goat: RoomGoat | null = null;
@@ -300,21 +301,17 @@ export const createRoom = (): RoomWorld => {
   const say: Parameters<typeof createAde>[3] = (what, strong) => playing()?.say(what, strong, 1.08 + 0.12 * Math.random());
 
   const build = async (context: AppContext): Promise<void> => {
-    let last = performance.now();
-    const breathe = async (): Promise<void> => {
-      if (performance.now() - last < 12) return;
-      await new Promise((resolve) => window.setTimeout(resolve, 0));
-      last = performance.now();
-    };
+    const breathe = createBreather();
     const face = createFace();
     light = createRoomLight(context.software, face);
     light.ready(context);
-    const coarse = context.software ? 1.9 : IS_TOUCH ? 1.3 : 1;
-    const bodies = await shapeBodies(coarse, breathe);
-    ade = await createAde(light.uniforms, context.software, breathe, say, face, bodies.ade);
+    const bodies = await shapeBodies(context.software ? "plain" : IS_TOUCH ? "touch" : "fine", breathe);
+    // One piece of cloth, for whatever is cut from it.
+    const adire = paintAdire();
+    await breathe();
+    ade = await createAde(light.uniforms, context.software, breathe, say, face, adire, bodies.ade);
     ade.root.position.copy(SEAT);
     solid.add(ade.root);
-    const adire = paintAdire();
     const things = createThings(light.uniforms, puppets, adire, context.software);
     geometries.push(adire, things);
     // Nearest first, so nothing is worked out only to be painted over.
@@ -335,7 +332,7 @@ export const createRoom = (): RoomWorld => {
     solid.add(mats[0].mesh, mats[1].mesh, quran.root, curtain.mesh);
     geometries.push(...mats, quran, curtain);
     const hers: typeof say = (what, strong) => playing()?.say(what, strong * 0.8, 1.36 + 0.14 * Math.random());
-    const small = await createAde(light.uniforms, context.software, breathe, hers, createFace(), bodies.ade, bodies.sister);
+    const small = await createAde(light.uniforms, context.software, breathe, hers, createFace(), adire, bodies.ade, bodies.sister);
     solid.add(small.root);
     const outside = createOutside({ ...hours.uniforms, uBreeze: breeze, uRain: wet } as never);
     add(outside, still, 3);
@@ -348,8 +345,12 @@ export const createRoom = (): RoomWorld => {
     lantern.add(fire.glass, fire.flame);
     geometries.push(fire);
     still.add(lantern);
-    extras = createExtras(things, light.uniforms, (what, strong) => playing()?.say(what, strong));
-    rescued = createRoomWashing(things, extras.solid, () => playing()?.say("tick", 0.35));
+    await breathe();
+    const more = await createExtras(things, light.uniforms, (what, strong) => playing()?.say(what, strong), breathe);
+    const washing = await createRoomWashing(things, more.solid, () => playing()?.say("tick", 0.35), breathe);
+    await breathe();
+    extras = more;
+    rescued = washing;
     rescued.refresh();
     const odd = createStock();
     oddSandal(odd, spot(27.6, FLOOR + 0.25, -23.6, 0, -0.7, 0));
@@ -363,14 +364,17 @@ export const createRoom = (): RoomWorld => {
     extras.solid.add(kite);
     extras.addTo(solid, still);
     geometries.push(extras);
+    await breathe();
     const held = createSheet(things);
     solid.add(held.mesh);
     geometries.push(held);
+    await breathe();
     wall = createSecretsWall(things, (what, strong) => playing()?.say(what, strong));
     still.add(wall.root);
     goat = createRoomGoat(things, calling);
     goat.addTo(solid);
     geometries.push(wall, goat);
+    await breathe();
     toys = createThingsToHold(things, stool.position, (what, hard) => {
       const play = playing();
       if (what === "glass") play?.say("tap", Math.min(hard + 0.4, 1));
@@ -936,6 +940,8 @@ export const createRoom = (): RoomWorld => {
       await ctx.warm(solid);
       await ctx.warm(still);
       // And the shadows, which are drawn their own way.
+      await light?.build(ctx, solid);
+      if (!ctx) return;
       const [a, b] = [solid.visible, still.visible];
       solid.visible = true;
       light?.cast(ctx, solid, spare.copy(MIDDLE));

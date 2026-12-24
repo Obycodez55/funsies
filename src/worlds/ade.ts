@@ -2,7 +2,7 @@ import type { RoomSound } from "../core/room-sound";
 import { type Bone, BufferAttribute, Group, type Material, Matrix4, Mesh, Object3D, PlaneGeometry, Quaternion, Skeleton, SkinnedMesh, SphereGeometry, type Texture, Vector3, Vector4 } from "three";
 import { clamp, lerp, smooth } from "../shared/math";
 import { type AdeParts, ARM, EYE_AT, HAND_REST, HEAD_AT, createBones, type SisterParts } from "./ade-body";
-import { createAdeLook, type Face, paintAdire, paintKufi } from "./ade-look";
+import { createAdeLook, type Face, paintKufi } from "./ade-look";
 import type { Uniforms } from "./room-light";
 import { FLOOR, SEAT } from "./room-set";
 
@@ -73,10 +73,10 @@ export const FLAP = 7.5;
 const pulse = (t: number, from: number, peak: number, to: number): number => smooth(from, peak, t) * (1 - smooth(peak, to, t));
 const between = (t: number, from: number, to: number, soft = 0.2): number => smooth(from, from + soft, t) * (1 - smooth(to - soft, to, t));
 
-export const createAde = async (light: Uniforms, software: boolean, breathe: () => Promise<void>, say: Say, face: Face, parts: AdeParts, hers: SisterParts | null = null) => {
+export const createAde = async (light: Uniforms, software: boolean, breathe: () => Promise<void>, say: Say, face: Face, adire: Texture, parts: AdeParts, hers: SisterParts | null = null) => {
   /** She is made on the same bones as he is, at a smaller size. */
   const scale = hers ? 0.8 : 1;
-  const cloths = { adire: paintAdire() as Texture, kufi: paintKufi() as Texture };
+  const cloths = { adire, kufi: hers ? null : paintKufi() };
   await breathe();
   const look = createAdeLook(light, face, cloths, software);
   const frame = createBones();
@@ -1877,8 +1877,7 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       for (const geometry of all) geometry.dispose();
       skeleton.dispose();
       look.dispose();
-      cloths.adire.dispose();
-      cloths.kufi.dispose();
+      cloths.kufi?.dispose();
     },
   };
 };

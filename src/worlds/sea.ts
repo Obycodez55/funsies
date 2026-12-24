@@ -14,7 +14,7 @@ import { blink, ROUND, SCREEN_VERTEX } from "./fall-path";
 import { createJelly, createShapes, createSwarm, type Jelly } from "./jellyfish";
 import { createAloft } from "./sea-aloft";
 import { createFish } from "./fish";
-import { createOctopus, OCTOPUS_AT } from "./octopus";
+import { createOctopus, type Octopus, OCTOPUS_AT } from "./octopus";
 import { createSeaJupiter } from "./sea-jupiter";
 import { createSeaHours } from "./sea-hours";
 import { createSeaLand, DANFO_AT, meetsDanfo } from "./sea-land";
@@ -80,7 +80,7 @@ export const createSeaWorld = () => {
   const wanted = { turn: 0, lift: 0, zoom: 1, friend: 0 };
   let restless = 0;
   let voice: Voice<ReturnType<typeof createSeaEngine>> | null = null;
-  let made: { aloft: ReturnType<typeof createAloft>; fish: ReturnType<typeof createFish>; whale: ReturnType<typeof createWhale>; octopus: ReturnType<typeof createOctopus>; ball: ReturnType<typeof createSeaJupiter>; land: ReturnType<typeof createSeaLand>; beams: ReturnType<typeof createBeams>; swarm: ReturnType<typeof createSwarm>; shapes: ReturnType<typeof createShapes>; jellies: Jelly[]; loose: Array<Mesh<PlaneGeometry, ShaderMaterial> | ReturnType<typeof createSnow>> } | null = null;
+  let made: { aloft: ReturnType<typeof createAloft>; fish: ReturnType<typeof createFish>; whale: ReturnType<typeof createWhale>; octopus: Octopus; ball: ReturnType<typeof createSeaJupiter>; land: Awaited<ReturnType<typeof createSeaLand>>; beams: ReturnType<typeof createBeams>; swarm: ReturnType<typeof createSwarm>; shapes: ReturnType<typeof createShapes>; jellies: Jelly[]; loose: Array<Mesh<PlaneGeometry, ShaderMaterial> | ReturnType<typeof createSnow>> } | null = null;
   /** Light on its way to the others. */
   let news: Array<{ jelly: Jelly; from: Vector3; in: number; which: number }> = [];
   /** Where each hand last was, in the water. */
@@ -188,14 +188,17 @@ export const createSeaWorld = () => {
         createJelly(shared, shapes, { size: 1.35, tint: [0.85, 0.97, 1.0], deep: [0.25, 0.60, 0.90], shine: [0.10, 0.72, 1.0], arms: 3.6, lines: 6.5, beat: 0.62 }, new Vector3(9.2, -2.6, -12), 3.9, 9.8),
       ];
       await breathe();
-      const land = createSeaLand({ ...shared, uHero: { value: hero.body } }, context.software);
+      const land = await createSeaLand({ ...shared, uHero: { value: hero.body } }, context.software, breathe);
       await breathe();
       const aloft = createAloft(shared);
       const swarm = createSwarm(shared);
-      const octopus = createOctopus(shared);
+      await breathe();
+      const octopus = await createOctopus(shared, breathe);
+      await breathe();
       const ball = createSeaJupiter(shared);
       await breathe();
       const fish = createFish({ ...shared, uHero: { value: hero.body } });
+      await breathe();
       const whale = createWhale({ ...shared, uHero: { value: hero.body } }, pass);
       await breathe();
       const snow = createSnow(shared);
@@ -350,8 +353,10 @@ export const createSeaWorld = () => {
     },
 
     /** Draws once what isn't part of the scene, so that it is ready too. */
-    rehearse(): void {
-      if (ctx && made) made.beams.draw(ctx.renderer, glass);
+    async rehearse(): Promise<void> {
+      if (!ctx || !made) return;
+      await ctx.build(made.beams.quad);
+      made?.beams.draw(ctx.renderer, glass);
     },
     /** On the way in, before there is anything to see. */
     listen(dt: number, under: number, rush: number, hour: number): void {

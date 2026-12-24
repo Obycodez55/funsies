@@ -39,13 +39,16 @@ const rugged = (x: number, y: number, z: number): number => {
 /** Where the ledge ends and the water goes down for ever: it runs away from you to the left. */
 export const edgeAt = (z: number): number => 4.6 + 0.075 * z + 3.2 * Math.sin(z * 0.075 + 0.6) + 1.3 * Math.sin(z * 0.21);
 
-export const sheet = (across: number, along: number, place: (u: number, v: number, to: Vector3) => void): BufferGeometry => {
-  const at = new Float32Array((across + 1) * (along + 1) * 3);
-  const p = new Vector3();
-  for (let j = 0; j <= along; j++) for (let i = 0; i <= across; i++) {
+type Place = (u: number, v: number, to: Vector3) => void;
+type Breathe = () => Promise<void>;
+const p = new Vector3();
+const row = (at: Float32Array, across: number, along: number, place: Place, j: number): void => {
+  for (let i = 0; i <= across; i++) {
     place(i / across, j / along, p);
     p.toArray(at, (j * (across + 1) + i) * 3);
   }
+};
+const sewn = (at: Float32Array, across: number, along: number): BufferGeometry => {
   const index: number[] = [];
   for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) {
     const a = j * (across + 1) + i;
@@ -56,6 +59,21 @@ export const sheet = (across: number, along: number, place: (u: number, v: numbe
   geometry.setIndex(index);
   geometry.computeVertexNormals();
   return geometry;
+};
+export const sheet = (across: number, along: number, place: Place): BufferGeometry => {
+  const at = new Float32Array((across + 1) * (along + 1) * 3);
+  for (let j = 0; j <= along; j++) row(at, across, along, place, j);
+  return sewn(at, across, along);
+};
+/** The same for the big ones, which would hold the picture up if they were made in one go. */
+type Sheet = readonly [across: number, along: number, place: Place];
+const broad = async ([across, along, place]: Sheet, breathe: Breathe): Promise<BufferGeometry> => {
+  const at = new Float32Array((across + 1) * (along + 1) * 3);
+  for (let j = 0; j <= along; j++) {
+    row(at, across, along, place, j);
+    await breathe();
+  }
+  return sewn(at, across, along);
 };
 
 /** How high the ground is on the ledge. Past its edge it falls away. */
@@ -71,9 +89,9 @@ export const floorAt = (x: number, z: number, edge = edgeAt(z)): number => {
   return y + heads * (0.6 + 0.6 * rugged(x * 0.4, 1, z * 0.4));
 };
 
-const ledge = (coarse: boolean): BufferGeometry => {
+const ledge = (coarse: boolean): Sheet => {
   const fine = coarse ? 0.6 : IS_TOUCH ? 0.8 : 1;
-  return sheet(Math.round(190 * fine), Math.round(230 * fine), (u, v, to) => {
+  return [Math.round(190 * fine), Math.round(230 * fine), (u, v, to) => {
     const z = 13 - 303 * v ** 1.6;
     // It turns the corner on your side of the glass, or a tall screen would look into the rock.
     const edge = edgeAt(z) + 0.45 * Math.max(z - 1.5, 0) ** 2;
@@ -91,18 +109,18 @@ const ledge = (coarse: boolean): BufferGeometry => {
     const out = ((u - lip) / (1 - lip)) ** 1.6 * 150;
     const x = edge + out;
     to.set(x, floorAt(x, z, edge), z);
-  });
+  }];
 };
 
 /** A spire of rock standing in the open water, for something to look past. */
-const spire = (cx: number, cz: number, top: number, wide: number, seed: number, coarse: boolean): BufferGeometry => sheet(coarse ? 40 : IS_TOUCH ? 56 : 64, coarse ? 50 : IS_TOUCH ? 76 : 90, (u, v, to) => {
+const spire = (cx: number, cz: number, top: number, wide: number, seed: number, coarse: boolean): Sheet => [coarse ? 40 : IS_TOUCH ? 56 : 64, coarse ? 50 : IS_TOUCH ? 76 : 90, (u, v, to) => {
   const turn = -u * Math.PI * 2;
   const y = top - 130 * v ** 1.5;
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   const rock = rugged(c * 1.6 + seed, y * 0.055, s * 1.6 + seed);
   const r = wide * (Math.min(v * 9, 1) ** 0.6) * (0.45 + 0.9 * rock + 1.2 * v);
   to.set(cx + c * r, y + (rock - 0.5) * 5, cz + s * r);
-});
+}];
 
 /** The octopus's rock again, finely made: it is right behind the glass. Sinks into the coarse one at its edges. */
 const NEAR = { left: 5.4, right: 19, back: -13, front: 0.5 };
@@ -113,17 +131,17 @@ const nearAt = (x: number, z: number): number => {
   const knobs = rugged(x * 0.9 + 5, floor * 0.9, z * 0.9) - 0.6;
   return floor - 0.35 + 0.42 * smooth(0, 1.2, inside) + proud * 0.30 * Math.min(knobs, 0.22);
 };
-const nearRock = (coarse: boolean): BufferGeometry => {
+const nearRock = (coarse: boolean): Sheet => {
   const [across, along] = coarse || IS_TOUCH ? [64, 64] : [118, 118];
-  return sheet(across, along, (u, v, to) => {
+  return [across, along, (u, v, to) => {
     const x = NEAR.left + (NEAR.right - NEAR.left) * u;
     const z = NEAR.front + (NEAR.back - NEAR.front) * v;
     to.set(x, nearAt(x, z), z);
-  });
+  }];
 };
 
 /** What lives on the rock and doesn't move: barnacles, urchins and a few tube sponges. Few, so each one is worth finding. */
-const settled = (danfo: Matrix4): BufferGeometry => {
+const settled = async (danfo: Matrix4, breathe: Breathe): Promise<BufferGeometry> => {
   const parts: BufferGeometry[] = [];
   const up = new Vector3(0, 1, 0);
   const random = (i: number): number => hash(i, 3, 8);
@@ -141,6 +159,7 @@ const settled = (danfo: Matrix4): BufferGeometry => {
   // Barnacles keep together, in crowds, where the rock is steep.
   const crowds = [[7.6, -4.4], [8.7, -3.6], [13.2, -4.0], [14.4, -5.3], [12.1, -3.3]] as const;
   for (let i = 0; i < (IS_TOUCH ? 50 : 150); i++) {
+    await breathe();
     const [cx, cz] = crowds[i % crowds.length]!;
     const [turn, far] = [random(i) * 6.28, 0.62 * random(i + 300)];
     const [x, z] = [cx + Math.cos(turn) * far, cz + Math.sin(turn) * far];
@@ -153,6 +172,7 @@ const settled = (danfo: Matrix4): BufferGeometry => {
     const dark = new Color(0.050, 0.018, 0.070);
     add(new SphereGeometry(0.55, 14, 10), at, to, size, dark);
     const spines = IS_TOUCH ? 50 : 110;
+    await breathe();
     for (let i = 0; i < spines; i++) {
       const y = 1 - (i / spines) * 1.35;
       const [r, turn] = [Math.sqrt(1 - y * y), i * 2.39996];
@@ -172,6 +192,7 @@ const settled = (danfo: Matrix4): BufferGeometry => {
   const onRock = (x: number, z: number) => (dx: number, dz: number): Vector3 => new Vector3(x + dx, nearAt(x + dx, z + dz) - 0.06, z + dz);
   clump(1, 6, 0.21, new Color(0.66, 0.22, 0.50), onRock(13.6, -6.9));
   clump(5, 4, 0.16, new Color(1.0, 0.44, 0.10), onRock(6.7, -5.6));
+  await breathe();
   // The sea's garden on the danfo's roof.
   clump(9, 6, 0.26, new Color(1.0, 0.40, 0.12), (dx, dz) => new Vector3(-3.6 + dx, 4.55, -1.1 + dz).applyMatrix4(danfo));
   clump(13, 4, 0.22, new Color(0.70, 0.22, 0.50), (dx, dz) => new Vector3(0.4 + dx, 4.55, -1.5 + dz).applyMatrix4(danfo));
@@ -461,7 +482,7 @@ export const meetsDanfo = (() => {
     return sight.applyMatrix4(inverse).intersectsBox(danfoBox);
   };
 })();
-export const createSeaLand = (uniforms: Uniforms, software: boolean) => {
+export const createSeaLand = async (uniforms: Uniforms, software: boolean, breathe: Breathe) => {
   const root = new Group();
   const place = DANFO_PLACE;
   const lampAt = new Vector3(LONG / 2 + 0.3, 1.42, 1.45).applyMatrix4(place);
@@ -476,9 +497,12 @@ export const createSeaLand = (uniforms: Uniforms, software: boolean) => {
     return flat;
   };
   const danfo = buildDanfo();
+  await breathe();
   danfo.setAttribute("aOwn", danfo.attributes.position!.clone());
   danfo.applyMatrix4(place);
-  const meshes = [settled(place), own(nearRock(software)), own(ledge(software)), own(spire(-46, -92, 1, 9, 2, software)), own(spire(-92, -165, 14, 15, 7, software)), danfo].map((geometry) => new Mesh(geometry, material));
+  const shapes = [await settled(place, breathe)];
+  for (const one of [nearRock(software), ledge(software), spire(-46, -92, 1, 9, 2, software), spire(-92, -165, 14, 15, 7, software)]) shapes.push(own(await broad(one, breathe)));
+  const meshes = [...shapes, danfo].map((geometry) => new Mesh(geometry, material));
   for (const mesh of meshes) {
     mesh.frustumCulled = false;
     root.add(mesh);

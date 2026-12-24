@@ -1,7 +1,8 @@
 import {
   Color, Euler, Quaternion, DepthTexture, Group, HalfFloatType, type InstancedMesh, LessEqualCompare, LinearFilter, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera,
-  PlaneGeometry, Points, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture,
+  PlaneGeometry, Points, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture, type WebGLRenderer,
 } from "three";
+import { createBreather } from "../shared/breathe";
 import { drawn } from "../shared/drawn";
 import { physicalScreenCm, seeAsFarAs } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
@@ -19,7 +20,7 @@ import { createDayDial } from "../ui/day-dial";
 import { beatIn, blink, createRig, HOME_FOCUS, LIGHT_AT, ROUND, screenUniforms, SEA_Y } from "./fall-path";
 import { createAround, floorAt } from "./island-around";
 import { createBirds, type Birds } from "./island-birds";
-import { plantIsland } from "./island-green";
+import { plantIsland, thin } from "./island-green";
 import { realHour } from "../shared/clock";
 import { harmattan } from "../shared/dates";
 import { bowNow, rainNow, turnWeather } from "../shared/weather";
@@ -56,6 +57,8 @@ const FOLLOW_TAU = 0.16;
 /** What the shadows cover: a ball around the island. */
 const SHADOW_CENTRE = new Vector3(-1, -3, -31);
 const SHADOW_REACH = 38;
+/** The shadows are drawn over this many frames. */
+const SHADOW_BITS = 3;
 /** Reflections are drawn this many times smaller: the waves break them up anyway. */
 const MIRROR_SHRINK = 2;
 /**
@@ -84,13 +87,14 @@ let shift = ASKED_HOUR === null ? 0 : (Number(ASKED_HOUR) || 0) - realHour();
 const DIVE_AT = new Vector3(11.5, SEA_Y, -5);
 const DEEP_ENOUGH = -1.2;
 
-const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
 
 /** What a press takes hold of: something, the island itself, or the sky with its time of day. */
 export type Grip = "thing" | "island" | "sky";
 
 export interface IslandWorld extends SceneModule {
   root: Object3D;
+  /** Has the graphics card get everything ready, which it would otherwise stop for on the way down. */
+  rehearse(): Promise<void>;
   /** Part-way down to it, 0 to 1. */
   arrive(way: number, shake: { x: number; y: number }): void;
   /** Lowered into the water by so many centimetres of the screen, 0 for not at all, and how muffled it sounds. */
@@ -203,6 +207,11 @@ export const createIslandWorld = (): IslandWorld => {
   const shadowFrom = { value: new Matrix4() };
   const sun = new OrthographicCamera(-SHADOW_REACH, SHADOW_REACH, SHADOW_REACH, -SHADOW_REACH, 5, 125);
   let shade: WebGLRenderTarget | null = null;
+  /** The next shadows are drawn here bit by bit, seen from `castFrom`, so no one frame has them all to draw. */
+  let coming: WebGLRenderTarget | null = null;
+  let castFrom = new Matrix4();
+  let [bit, castAt] = [0, 0];
+  const bits = Array.from({ length: SHADOW_BITS }, () => 0);
   /** Stands in for it while it is being drawn: it can't be read then. */
   let blank: WebGLRenderTarget | null = null;
   let pane: Mesh | null = null;
@@ -524,25 +533,41 @@ export const createIslandWorld = (): IslandWorld => {
   };
   let waves: Texture | null = null;
   const lure = createLure();
-  let frame = 0;
   let shadedAt = -1;
 
   const photos = createPhotos();
 
+  const depthOnly = (renderer: WebGLRenderer, size: number): WebGLRenderTarget => {
+    const target = new WebGLRenderTarget(size, size);
+    target.depthTexture = new DepthTexture(size, size);
+    target.depthTexture.compareFunction = LessEqualCompare;
+    target.depthTexture.minFilter = target.depthTexture.magFilter = LinearFilter;
+    renderer.initRenderTarget(target);
+    return target;
+  };
+  const drop = (target: WebGLRenderTarget | null): void => {
+    target?.depthTexture?.dispose();
+    target?.dispose();
+  };
+
+  /** What stands on the island is also drawn throwing its shadow, and in the water. */
+  const practise = async (things: Object3D): Promise<void> => {
+    if (!ctx) return;
+    const [dark, wet] = [depthOnly(ctx.renderer, 4), new WebGLRenderTarget(4, 4, { type: HalfFloatType })];
+    await ctx.warm(things, dark, wet);
+    drop(dark);
+    drop(wet);
+  };
+
   const build = async (context: AppContext): Promise<void> => {
     const shared = { uNoise: NOISE_MAP, uTime: clock, uGlow: glow, uLooker: looker, uShadow: shadow, uShadowFrom: shadowFrom, uCasting: casting, uGlass: rig.glass, uBlaze: blaze, uLantern: lantern, uShake: shaking, ...photos.uniforms, ...hours.uniforms };
     const shadowSize = context.software ? 512 : IS_TOUCH ? 1024 : 2048;
-    const depthOnly = (size: number): WebGLRenderTarget => {
-      const target = new WebGLRenderTarget(size, size);
-      target.depthTexture = new DepthTexture(size, size);
-      target.depthTexture.compareFunction = LessEqualCompare;
-      target.depthTexture.minFilter = target.depthTexture.magFilter = LinearFilter;
-      context.renderer.initRenderTarget(target);
-      return target;
-    };
-    shade = depthOnly(shadowSize);
-    blank = depthOnly(1);
+    shade = depthOnly(context.renderer, shadowSize);
+    // With no graphics card they are hardly ever drawn, so one is enough.
+    coming = context.software ? null : depthOnly(context.renderer, shadowSize);
+    blank = depthOnly(context.renderer, 1);
     shadow.value = shade.depthTexture;
+    const breathe = createBreather();
     waves = await makeWaves(breathe);
     const landMap = await makeLandMap(breathe);
     textures.push(waves, landMap);
@@ -583,6 +608,7 @@ export const createIslandWorld = (): IslandWorld => {
     const ground = new Mesh(built.ground, surface);
     // The far islands are always in it, so it is never out of sight.
     ground.frustumCulled = false;
+    ground.userData.still = true;
     add(ground, solid);
     const standIns = new Mesh(built.standIns, surface);
     standIns.frustumCulled = false;
@@ -689,29 +715,63 @@ export const createIslandWorld = (): IslandWorld => {
     for (const plants of planted) {
       const { behind = false, fine = false, far = false } = plants.userData as { behind?: boolean; fine?: boolean; far?: boolean };
       plants.visible = !(inFront && (behind || (far && (coarse || ctx?.software)))) && !(fine && coarse);
+      thin(plants.geometry, coarse);
     }
+  };
+
+  /**
+   * Shares out what throws a shadow, by how many points it has. What stands still can be a
+   * few frames old when it shows; anything that gets about is drawn last, just before.
+   */
+  const shareOut = (): void => {
+    solid.traverse((object) => {
+      const { isMesh, isInstancedMesh, geometry, count } = object as InstancedMesh;
+      if (!isMesh || object.layers.mask !== 1) return;
+      const { still = false, behind = false, far = false, fine = false } = object.userData as { still?: boolean; behind?: boolean; far?: boolean; fine?: boolean };
+      const to = still ? bits.indexOf(Math.min(...bits)) : SHADOW_BITS - 1;
+      const { fewer } = geometry.userData as { fewer?: number };
+      if (!behind && !far && !fine) bits[to]! += (fewer ? fewer / 1.5 : geometry.getAttribute("position").count) * (isInstancedMesh ? count : 1);
+      object.layers.enable(to + 1);
+    });
   };
 
   /** Draws the island as the sun sees it, for the shadows. */
   const castShadows = ({ renderer, software }: AppContext): void => {
-    frame++;
-    // The trees sway slowly enough for every third frame.
-    if (!shade || !pane || (software ? Math.abs(shadedAt - hour) < 0.3 : frame % 3 && Math.abs(shadedAt - hour) < 0.004)) return;
-    shadedAt = hour;
-    sun.position.copy(SHADOW_CENTRE).addScaledVector(hours.keyDir, 65);
-    sun.lookAt(SHADOW_CENTRE);
-    sun.updateMatrixWorld();
-    shadowFrom.value.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
+    if (!shade || !blank || !pane) return;
+    // While the day is being turned they can't wait. Otherwise the trees sway slowly enough for a new one every few frames.
+    const atOnce = Math.abs(shadedAt - hour) > (software ? 0.3 : 0.004);
+    if (!coming && !atOnce) return;
+    const target = coming ?? shade;
+    if (atOnce) bit = 0;
+    if (bit === 0) {
+      if (!atOnce) shareOut();
+      castAt = hour;
+      sun.position.copy(SHADOW_CENTRE).addScaledVector(hours.keyDir, 65);
+      sun.lookAt(SHADOW_CENTRE);
+      sun.updateMatrixWorld();
+      castFrom.multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse);
+    }
     const before = renderer.getRenderTarget();
+    const shownFrom = shadowFrom.value;
+    shadowFrom.value = castFrom;
     casting.value = 1;
-    shadow.value = blank!.depthTexture;
+    shadow.value = blank.depthTexture;
     pane.visible = false;
-    renderer.setRenderTarget(shade);
+    sun.layers.set(atOnce ? 0 : bit + 1);
+    renderer.autoClear = bit === 0;
+    renderer.setRenderTarget(target);
     renderer.render(solid, sun);
     renderer.setRenderTarget(before);
+    renderer.autoClear = true;
     pane.visible = true;
-    shadow.value = shade.depthTexture;
     casting.value = 0;
+    if (atOnce || ++bit === SHADOW_BITS) {
+      bit = 0;
+      shadedAt = castAt;
+      castFrom = shownFrom;
+      if (coming) [shade, coming] = [coming, shade];
+    } else shadowFrom.value = shownFrom;
+    shadow.value = shade.depthTexture;
   };
 
   /** Draws the island upside down, as the still water would show it. */
@@ -775,7 +835,7 @@ export const createIslandWorld = (): IslandWorld => {
       ctx = context;
       await build(context);
       // With no graphics card they would cost more than they add.
-      if (ctx && !context.software) void photos.load(context.renderer).then(() => ctx && models?.load(ctx));
+      if (ctx && !context.software) void photos.load(context.renderer).then(() => ctx && models?.load(ctx, practise));
       if (!ctx) return;
       const recordings = createRecordings();
       recordings.load();
@@ -783,6 +843,10 @@ export const createIslandWorld = (): IslandWorld => {
       calls = context.audio.add(createCalls);
       voice.rest(true);
       context.scene.add(rig.root);
+    },
+    async rehearse() {
+      await ctx?.warm(rig.root);
+      await practise(solid);
     },
     arrive(to, by) {
       way = to;
@@ -1168,10 +1232,9 @@ export const createIslandWorld = (): IslandWorld => {
       stir?.dispose();
       voice?.dispose();
       calls?.dispose();
-      for (const target of [shade, blank]) {
-        target?.depthTexture?.dispose();
-        target?.dispose();
-      }
+      drop(shade);
+      drop(coming);
+      drop(blank);
       dial.dispose();
     },
   };

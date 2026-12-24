@@ -1,5 +1,7 @@
 import { BufferAttribute, BufferGeometry, type TypedArray } from "three";
 import { type AdeParts, buildAde, buildSister, createBones, type SisterParts } from "./ade-body";
+import { DETAIL, type Detail } from "./detail";
+import { fetchShelf } from "./kept-shapes";
 
 export interface Bodies {
   ade: AdeParts;
@@ -22,7 +24,7 @@ const unpack = ({ attributes, index }: Packed): BufferGeometry => {
   return geometry;
 };
 
-const elsewhere = (coarse: number): Promise<Bodies> => new Promise((resolve, reject) => {
+const elsewhere = (detail: Detail): Promise<Bodies> => new Promise((resolve, reject) => {
   const worker = new Worker(new URL("./bodies-worker.ts", import.meta.url), { type: "module" });
   worker.onerror = (event) => {
     worker.terminate();
@@ -38,15 +40,16 @@ const elsewhere = (coarse: number): Promise<Bodies> => new Promise((resolve, rej
       sister: { gown: unpack(sister.gown), veil: unpack(sister.veil), sleeves: sister.sleeves.map(unpack) },
     });
   };
-  worker.postMessage({ coarse });
+  worker.postMessage({ detail });
 });
 
-/** Both children, shaped in the background where the browser allows it. `coarse` is 1 for the finest. */
-export const shapeBodies = async (coarse: number, breathe: () => Promise<void>): Promise<Bodies> => {
+/** Both children, put together in the background where the browser allows it. */
+export const shapeBodies = async (detail: Detail, breathe: () => Promise<void>): Promise<Bodies> => {
   try {
-    return await elsewhere(coarse);
+    return await elsewhere(detail);
   } catch (error) {
     console.warn("[room] shaping them here instead:", error);
-    return { ade: await buildAde(createBones(), coarse, breathe), sister: await buildSister(createBones(), coarse * 1.1, breathe) };
+    const shelf = await fetchShelf(detail);
+    return { ade: await buildAde(createBones(), DETAIL[detail], breathe, shelf), sister: await buildSister(createBones(), DETAIL[detail] * 1.1, breathe, shelf) };
   }
 };

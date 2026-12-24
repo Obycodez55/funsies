@@ -101,7 +101,7 @@ const START = /* glsl */ `
   view /= max(length(view), 0.001);
   vec3 n = facing;`;
 
-export const createAdeLook = (light: Uniforms, face: Face, cloths: { adire: Texture; kufi: Texture }, software: boolean) => {
+export const createAdeLook = (light: Uniforms, face: Face, cloths: { adire: Texture; kufi: Texture | null }, software: boolean) => {
   const made: ShaderMaterial[] = [];
   const kit = lightOf(software);
   const stuff = (moves: "bones" | "face" | "none", more: Uniforms, main: string, head = ""): ShaderMaterial => {
@@ -317,11 +317,12 @@ export const createAdeLook = (light: Uniforms, face: Face, cloths: { adire: Text
 
 // ─── Cloth, painted ───────────────────────────────────────────────────────────
 
-const canvas = (width: number, height: number, draw: (c: CanvasRenderingContext2D) => void): CanvasTexture => {
+/** `reread` when `draw` looks at what it has painted, which is slow if the graphics card holds it. */
+const canvas = (width: number, height: number, draw: (c: CanvasRenderingContext2D) => void, reread = false): CanvasTexture => {
   const element = document.createElement("canvas");
   element.width = width;
   element.height = height;
-  draw(element.getContext("2d")!);
+  draw(element.getContext("2d", { willReadFrequently: reread })!);
   const texture = new CanvasTexture(element);
   texture.wrapS = texture.wrapT = RepeatWrapping;
   texture.minFilter = LinearMipmapLinearFilter;
@@ -452,12 +453,13 @@ export const paintKufi = (): CanvasTexture => {
     wave(0.86, 0.04, 6, 8, INDIGO);
     // Mark the thread.
     const image = c.getImageData(0, 0, W, H);
-    for (let i = 0; i < image.data.length; i += 4) {
-      const off = Math.abs(image.data[i]! - 0xe9) + Math.abs(image.data[i + 2]! - 0xca);
-      image.data[i + 3] = 255 - Math.min(off * 2, 160);
+    const { data } = image;
+    for (let i = 0; i < data.length; i += 4) {
+      const off = Math.abs(data[i]! - 0xe9) + Math.abs(data[i + 2]! - 0xca);
+      data[i + 3] = 255 - Math.min(off * 2, 160);
     }
     c.putImageData(image, 0, 0);
-  });
+  }, true);
   texture.premultiplyAlpha = false;
   return texture;
 };

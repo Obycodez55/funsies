@@ -58,6 +58,8 @@ pnpm build
 pnpm preview
 ```
 
+The shapes of Ade and his sister are worked out ahead of time and kept in `src/kept`. After changing `src/worlds/ade-body.ts`, run `pnpm shapes` to make them again.
+
 Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it at funsies.obycodez.com.
 
 ## Foundation Modules

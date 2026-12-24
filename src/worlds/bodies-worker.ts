@@ -1,8 +1,10 @@
 import type { BufferGeometry, TypedArray } from "three";
 import { buildAde, buildSister, createBones } from "./ade-body";
 import type { Packed, PackedBodies } from "./bodies";
+import { DETAIL, type Detail } from "./detail";
+import { fetchShelf } from "./kept-shapes";
 
-/** Shapes both children away from the page, so nothing you are looking at stops for it. */
+/** Puts both children together away from the page, so nothing you are looking at stops for it. */
 const buffers = new Set<ArrayBuffer>();
 const take = <T extends TypedArray>(array: T): T => {
   buffers.add(array.buffer as ArrayBuffer);
@@ -14,9 +16,11 @@ const pack = (geometry: BufferGeometry): Packed => ({
 });
 const straightOn = async (): Promise<void> => undefined;
 
-self.onmessage = async ({ data }: MessageEvent<{ coarse: number }>) => {
-  const { skin, shirt, ...ade } = await buildAde(createBones(), data.coarse, straightOn);
-  const { sleeves, gown, veil } = await buildSister(createBones(), data.coarse * 1.1, straightOn);
+self.onmessage = async ({ data }: MessageEvent<{ detail: Detail }>) => {
+  const coarse = DETAIL[data.detail];
+  const shelf = await fetchShelf(data.detail);
+  const { skin, shirt, ...ade } = await buildAde(createBones(), coarse, straightOn, shelf);
+  const { sleeves, gown, veil } = await buildSister(createBones(), coarse * 1.1, straightOn, shelf);
   const packed: PackedBodies = {
     ade: {
       head: pack(ade.head), hair: pack(ade.hair), cap: pack(ade.cap), teeth: pack(ade.teeth), tongue: pack(ade.tongue), brow: pack(ade.brow),

@@ -14,9 +14,8 @@ import { HeadTracker } from "./core/tracker";
 import { createAudio } from "./core/audio";
 import { createWindowCamera } from "./core/camera";
 import { createPointerControl } from "./core/pointer";
-import { createTestWorld } from "./worlds/test-world";
 import { createJourney } from "./worlds/journey";
-import { createRoom } from "./worlds/room";
+import { createLater } from "./worlds/later";
 import { createControls } from "./ui/controls";
 import { createHints } from "./ui/hints";
 import { createEntrance } from "./ui/entrance";
@@ -121,9 +120,9 @@ const mouseSim = urlParams.get("sim") === "mouse" ? createMouseSim() : null;
 // ─── World factory ────────────────────────────────────────────────────────────
 
 const worldFactory: Record<AppMode, () => SceneModule> = {
-  [APP_MODE.TEST_WORLD]: createTestWorld,
+  [APP_MODE.TEST_WORLD]: () => createLater(async () => (await import("./worlds/test-world")).createTestWorld()),
   [APP_MODE.SPACE]: () => createJourney(),
-  [APP_MODE.ROOM]: createRoom,
+  [APP_MODE.ROOM]: () => createLater(async () => (await import("./worlds/room")).createRoom()),
 };
 
 const parseModeFromUrl = (): AppMode => {

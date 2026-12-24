@@ -52,7 +52,7 @@ const flesh = (p: Vector3): number => {
   for (const [a, b] of ROOTS) d = together(d, between(p, a, b, 0.46, 0.22), 0.50);
   return d;
 };
-const buildBody = (): BufferGeometry => {
+const buildBody = async (breathe: () => Promise<void>): Promise<BufferGeometry> => {
   const geometry: BufferGeometry = new SphereGeometry(1, IS_TOUCH ? 72 : 128, IS_TOUCH ? 56 : 96);
   geometry.deleteAttribute("uv");
   const at = geometry.attributes.position as BufferAttribute;
@@ -60,6 +60,7 @@ const buildBody = (): BufferGeometry => {
   const centre = new Vector3(0, 0.75, -0.08);
   const [way, p, n] = [new Vector3(), new Vector3(), new Vector3()];
   for (let i = 0; i < at.count; i++) {
+    if (i % 64 === 0) await breathe();
     way.fromBufferAttribute(at, i).normalize();
     let far = 0.2;
     for (let step = 0; step < 60; step++) {
@@ -313,7 +314,7 @@ const EYE = /* glsl */ `
     gl_FragColor = vec4(seen(color, look, vWet), 1.0);
   }`;
 
-export const createOctopus = (shared: Uniforms) => {
+export const createOctopus = async (shared: Uniforms, breathe: () => Promise<void>) => {
   const root = new Group();
   const place = new Matrix4();
   const arms = Array.from({ length: ARMS * POINTS }, () => new Vector4());
@@ -349,7 +350,8 @@ export const createOctopus = (shared: Uniforms) => {
         gl_FragColor = vec4(vec3(0.010, 0.008, 0.022) * a, a * 0.96);
       }`,
   });
-  const body = new Mesh(buildBody(), skin);
+  const body = new Mesh(await buildBody(breathe), skin);
+  await breathe();
   const limbs = new Mesh(buildArms(), armSkin);
   const eyes = EYES.map((at) => {
     // Set a little out of the head, turned out as well as forward.
@@ -732,4 +734,4 @@ export const createOctopus = (shared: Uniforms) => {
     },
   };
 };
-export type Octopus = ReturnType<typeof createOctopus>;
+export type Octopus = Awaited<ReturnType<typeof createOctopus>>;

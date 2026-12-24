@@ -7,6 +7,7 @@ import {
   Euler,
   Group,
   HemisphereLight,
+  ImageBitmapLoader,
   InstancedMesh,
   Material,
   Mesh,
@@ -20,7 +21,6 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector2,
   Vector3,
 } from "three";
@@ -30,6 +30,8 @@ import type { Voice } from "../core/audio";
 import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
+import { LIGHT_SET } from "../shared/device";
+import { fileAt } from "../shared/files";
 import { clamp, smooth } from "../shared/math";
 import { spun } from "../shared/dizzy";
 import { find } from "../shared/finds";
@@ -99,19 +101,41 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
   const clock = { value: 0 };
 
-  const loader = new TextureLoader();
+  const pictures = new ImageBitmapLoader();
+  pictures.setOptions({ colorSpaceConversion: "none", premultiplyAlpha: "none" });
   let disposed = false;
   let toLoad = 0;
-  const load = (file: string): Texture => {
-    toLoad++;
-    // Sent to the graphics chip as soon as it lands, not when it is first seen.
-    const texture = loader.load(`/textures/${file}`, (landed) => {
-      toLoad--;
-      if (!disposed) renderer.initTexture(landed);
-    }, undefined, () => toLoad--);
+  const outOfSight: Array<() => void> = [];
+  /**
+   * The files are upside down, the way the graphics chip wants them, so they can be
+   * unpacked in the background. `later` is for what you can't see at first: it
+   * waits for the rest, and nobody waits for it.
+   */
+  const load = (name: string, later = false): Texture => {
+    const texture = new Texture();
+    texture.flipY = false;
     texture.colorSpace = SRGBColorSpace;
     texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
     textures.push(texture);
+    const fetchIt = async (): Promise<void> => {
+      try {
+        const picture = await pictures.loadAsync(fileAt(`/textures/planets/${LIGHT_SET ? "light/" : ""}${name}.webp`));
+        if (disposed) return picture.close();
+        texture.image = picture;
+        texture.needsUpdate = true;
+        // Sent to the graphics chip as soon as it lands, not when it is first seen.
+        renderer.initTexture(texture);
+      } catch {
+        // It stays dark, and everything else carries on.
+      }
+    };
+    if (later) outOfSight.push(() => void fetchIt());
+    else {
+      toLoad++;
+      void fetchIt().then(() => {
+        if (--toLoad === 0) for (const start of outOfSight.splice(0)) start();
+      });
+    }
     return texture;
   };
   const own = <G extends BufferGeometry, M extends Material>(geometry: G, material: M): [G, M] => {
@@ -137,8 +161,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
   // ─── Planets ────────────────────────────────────────────────────────────────
   const sphere = new SphereGeometry(1, 96, 64);
-  const addPlanet = (file: string, radius: number, at: [number, number, number], look: PlanetLook, tilt = 0.2, relief = 0) => {
-    const map = load(file);
+  const addPlanet = (name: string, radius: number, at: [number, number, number], look: PlanetLook, tilt = 0.2, relief = 0, later = false) => {
+    const map = load(name, later);
     const planet = new Mesh(
       ...own(sphere, new MeshStandardMaterial({ map, roughness: 1, metalness: 0 })),
     );
@@ -164,40 +188,39 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   // Saturn and its rings turn as one when you grab them.
   const saturnSystem = new Group();
   saturnSystem.position.set(-1.2, 0.6, -26);
-  const saturn = addPlanet("2k_saturn.jpg", 4.2, [0, 0, 0], { haze: 0xe8c48a, hazeAmount: 0.22, grain: 0.14, banded: true, flow: 0.002 });
+  const saturn = addPlanet("saturn", 4.2, [0, 0, 0], { haze: 0xe8c48a, hazeAmount: 0.22, grain: 0.14, banded: true, flow: 0.002 });
   // Only Saturn takes shadows, for its rings. On the others, a rock's shadow
   // looks like a hole as they slide past.
   saturn.receiveShadow = true;
   saturnSystem.add(saturn);
   group.add(saturnSystem);
-  const mars = addPlanet("2k_mars.jpg", 1.7, [2.15, 1.2, -62], { haze: 0xe0a184, hazeAmount: 0.3, grain: 0.5 }, 0.2, 5);
+  const mars = addPlanet("mars", 1.7, [2.15, 1.2, -62], { haze: 0xe0a184, hazeAmount: 0.3, grain: 0.5 }, 0.2, 5);
   mars.material.color.setRGB(0.84, 0.93, 1.1);
-  const neptune = addPlanet("2k_neptune.jpg", 1.5, [-5, 1.1, -48], { haze: 0x5b8cff, hazeAmount: 0.4, grain: 0.14, banded: true, flow: 0.004 });
+  const neptune = addPlanet("neptune", 1.5, [-5, 1.1, -48], { haze: 0x5b8cff, hazeAmount: 0.4, grain: 0.14, banded: true, flow: 0.004 });
   neptune.material.color.setRGB(3, 2.3, 1.6); // its texture is very dark
   const earthSun = { value: SUN_DIRECTION.clone() };
   const earthClose = { value: 0 };
   const earthAir = { value: 1 };
-  const earth = addPlanet("2k_earth_daymap.jpg", 2.8, [17, 8, -58], {
+  const earth = addPlanet("earth-day", 2.8, [17, 8, -58], {
     haze: 0x4f9dff, hazeAmount: 0.75, grain: 0.35,
-    clouds: load("2k_earth_clouds.jpg"), lights: load("2k_earth_nightmap.jpg"), sun: earthSun, close: earthClose, air: earthAir,
+    clouds: load("earth-clouds"), lights: load("earth-night"), sun: earthSun, close: earthClose, air: earthAir,
   }, 0.4);
   const beacon = createBeacon();
   geometries.push(beacon.geometry);
   materials.push(beacon.material);
   earth.add(beacon.points);
-  const jupiter = addPlanet("2k_jupiter.jpg", 8, [-29, 12.5, -105], { haze: 0xd8b590, hazeAmount: 0.2, grain: 0.25, banded: true, flow: 0.0035 });
+  const jupiter = addPlanet("jupiter", 8, [-29, 12.5, -105], { haze: 0xd8b590, hazeAmount: 0.2, grain: 0.25, banded: true, flow: 0.0035 });
   // It goes round Earth: see "The Moon's path".
-  const moonMap = "2k_moon.jpg";
-  const moon = addPlanet(moonMap, 0.76, [0, 0, 0], { haze: 0x000000, hazeAmount: 0, grain: 0.16 }, 0.1, 2.6);
+  const moon = addPlanet("moon", 0.76, [0, 0, 0], { haze: 0x000000, hazeAmount: 0, grain: 0.16 }, 0.1, 2.6);
   moon.material.color.setRGB(0.74, 0.76, 0.8);
   moon.rotateY(-Math.PI / 2); // start with the face we know from the ground
   spinning.pop(); // it only ever turns as fast as it goes round
   // Just out of sight until you move: right for Venus, down for Uranus.
-  const venus = addPlanet("2k_venus_atmosphere.jpg", 2.6, [-39, -7, -80], { haze: 0xffd98f, hazeAmount: 0.55, grain: 0.16, banded: true, flow: 0.004 });
-  const uranus = addPlanet("2k_uranus.jpg", 2.6, [7, 23, -75], { haze: 0xa8f0ee, hazeAmount: 0.45, grain: 0.08, banded: true });
+  const venus = addPlanet("venus", 2.6, [-39, -7, -80], { haze: 0xffd98f, hazeAmount: 0.55, grain: 0.16, banded: true, flow: 0.004 }, 0.2, 0, true);
+  const uranus = addPlanet("uranus", 2.6, [7, 23, -75], { haze: 0xa8f0ee, hazeAmount: 0.45, grain: 0.08, banded: true }, 0.2, 0, true);
 
   // The Sun sits where its light comes from: far off to the upper left.
-  const star = createSun(sphere, load("2k_sun.jpg"), clock);
+  const star = createSun(sphere, load("sun"), clock);
   materials.push(star.surface.material as Material, star.corona.material as Material);
   star.surface.scale.setScalar(13);
   star.surface.position.set(-82, 46, -120);
@@ -210,7 +233,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     const k = (DEFAULT_HEAD_Z_CM - z) / (DEFAULT_HEAD_Z_CM - saturnSystem.position.z);
     return [x * k, y * k, z];
   };
-  const mercury = addPlanet("2k_mercury.jpg", 2, onMap(-23, 26, -70), { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.1, 7);
+  const mercury = addPlanet("mercury", 2, onMap(-23, 26, -70), { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.1, 7, true);
   const addMoon = (kind: "ice" | "sulphur" | "frost" | "heart", at: [number, number, number], radius = 2.2) => {
     const moon = new Mesh(...own(sphere, new MeshStandardMaterial({ roughness: kind === "sulphur" ? 1 : 0.62 })));
     paintMoon(moon.material, kind, clock);
@@ -255,7 +278,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     const r = Math.hypot(ringPosition.getX(i), ringPosition.getY(i));
     ringUv.setXY(i, (r - inner) / (outer - inner), 0.5);
   }
-  const ringMap = load("2k_saturn_ring_alpha.png");
+  const ringMap = load("saturn-ring");
   const ring = new Mesh(
     ...own(
       ringGeometry,

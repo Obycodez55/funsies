@@ -1,4 +1,5 @@
 import { IS_TOUCH } from "../shared/device";
+import { fileAt } from "../shared/files";
 
 /** Real places, recorded: a quiet beach, a small waterfall, and morning in a South African forest. */
 const NAMES = ["waves", "falls", "birds"] as const;
@@ -27,7 +28,7 @@ export const createRecordings = (): Recordings => {
   return {
     load() {
       coming = Promise.all(NAMES.map(async (name) => {
-        const reply = await fetch(`/sounds/island/${IS_TOUCH ? "light/" : ""}${name}.mp3`);
+        const reply = await fetch(fileAt(`/sounds/island/${IS_TOUCH ? "light/" : ""}${name}.mp3`));
         if (!reply.ok) throw new Error(reply.statusText);
         return reply.arrayBuffer();
       }));

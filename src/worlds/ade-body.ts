@@ -1,5 +1,6 @@
 import { Bone, BufferAttribute, type BufferGeometry, Vector3 } from "three";
 import { lerp, smooth } from "../shared/math";
+import type { Shelf } from "./kept-shapes";
 import { along, ball, cut, egg, join, limb, meet, sculpt, toGeometry, type Point3, type Shape } from "./sculpt";
 
 /**
@@ -419,10 +420,15 @@ export interface AdeParts {
   trousers: BufferGeometry;
 }
 
-/** `coarse` is 1 for the finest; bigger is lighter. */
-export const buildAde = async (skeleton: Skeleton, coarse: number, breathe: () => Promise<void>): Promise<AdeParts> => {
+/**
+ * `coarse` is 1 for the finest; bigger is lighter. Whatever is on the `shelf` is
+ * used as it is, and the rest is shaped here, which takes seconds.
+ */
+export const buildAde = async (skeleton: Skeleton, coarse: number, breathe: () => Promise<void>, shelf?: Shelf): Promise<AdeParts> => {
   const make = async (shape: Shape, low: Point3, high: Point3, cell: number, reach: number, paint: Parameters<typeof toGeometry>[3], around: Shape = shape, lay?: Parameters<typeof toGeometry>[4]): Promise<BufferGeometry> => {
-    const made = sculpt(shape, low, high, cell * coarse);
+    const box = [low, high, cell * coarse] as const;
+    const made = shelf?.take(shape, ...box) ?? sculpt(shape, ...box);
+    shelf?.put?.(made, shape, around, reach, ...box);
     await breathe();
     const geometry = toGeometry(made, around, reach, paint, lay);
     await breathe();
@@ -476,9 +482,11 @@ export interface SisterParts {
 }
 
 /** What his little sister wears. The rest of her is made as he is, only smaller. */
-export const buildSister = async (skeleton: Skeleton, coarse: number, breathe: () => Promise<void>): Promise<SisterParts> => {
+export const buildSister = async (skeleton: Skeleton, coarse: number, breathe: () => Promise<void>, shelf?: Shelf): Promise<SisterParts> => {
   const make = async (shape: Shape, low: Point3, high: Point3, cell: number, reach: number, around: Shape, lay: Parameters<typeof toGeometry>[4]): Promise<BufferGeometry> => {
-    const made = sculpt(shape, low, high, cell * coarse);
+    const box = [low, high, cell * coarse] as const;
+    const made = shelf?.take(shape, ...box) ?? sculpt(shape, ...box);
+    shelf?.put?.(made, shape, around, reach, ...box);
     await breathe();
     const geometry = toGeometry(made, around, reach, plain, lay);
     await breathe();

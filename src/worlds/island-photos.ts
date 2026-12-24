@@ -1,5 +1,6 @@
 import { ImageBitmapLoader, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, type WebGLRenderer } from "three";
-import { IS_TOUCH } from "../shared/device";
+import { LIGHT_SET } from "../shared/device";
+import { fileAt } from "../shared/files";
 import { clamp } from "../shared/math";
 
 /**
@@ -15,8 +16,6 @@ const NAMES = ["Sand", "Damp", "Stone", "Cliff", "Bark"] as const;
 /** The average brightness every picture was made to have. See `tone` in the shader. */
 const MIDDLE = 0.22;
 const FADE_SECONDS = 1.2;
-/** Phones and small machines get pictures half as wide, a quarter of the memory. */
-export const LIGHT_SET = IS_TOUCH || ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
 
 export const PHOTOS = /* glsl */ `
   uniform float uReal;
@@ -70,7 +69,7 @@ export const createPhotos = (): Photos => {
     texture.anisotropy = name === "Sand" || name === "Damp" ? (LIGHT_SET ? 2 : 4) : 1;
     texture.flipY = false;
     uniforms[`u${name}${part}`] = { value: texture };
-    return { texture, file: `/textures/island/${LIGHT_SET ? "light/" : ""}${name}-${part}.webp`.toLowerCase() };
+    return { texture, file: fileAt(`/textures/island/${LIGHT_SET ? "light/" : ""}${name}-${part}.webp`.toLowerCase()) };
   }));
   let here = false;
   let gone = false;

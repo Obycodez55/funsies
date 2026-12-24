@@ -403,7 +403,7 @@ const stool = (stock: Stock): void => {
   plank(stock, 7.6, 0.6, 0.6, spot(x, FLOOR + 1.0, z), 0x7b4e2c, KIND.wood, under);
 };
 
-const bed = (stock: Stock): void => {
+const bed = async (stock: Stock, breathe: () => Promise<void>): Promise<void> => {
   const { x, z } = BED_AT;
   const [long, wide] = [BED_AT.long * 2, BED_AT.wide * 2];
   const top = FLOOR + 4.4;
@@ -411,12 +411,14 @@ const bed = (stock: Stock): void => {
   plank(stock, 0.5, 1.4, long, spot(x + wide / 2, top - 1.0, z), 0x5a3a22);
   plank(stock, wide, 1.4, 0.5, spot(x, top - 1.0, z + long / 2), 0x5a3a22);
   plank(stock, wide, 2.4, 0.4, spot(x, top + 1.6, z - long / 2), 0x5a3a22);
+  await breathe();
   const soft = carved((px, py, pz) => {
     const [ax, ay, az] = [Math.abs(px) - wide / 2 + 0.7, Math.abs(py) - 0.55, Math.abs(pz) - long / 2 + 0.7];
     const box = Math.hypot(Math.max(ax, 0), Math.max(ay, 0), Math.max(az, 0)) + Math.min(Math.max(ax, ay, az), 0) - 0.65;
     return box + 0.13 * Math.sin(px * 0.9 + Math.sin(pz * 0.5) * 1.6) * Math.sin(pz * 0.62 + px * 0.3);
   }, [-6, -1.7, -11.2], [6, 1.7, 11.2], 0.42);
   stock.add(soft, spot(x, top + 0.45, z), 0xffffff, KIND.print, (p) => 0.55 + 0.45 * Math.min(1, (p.x + ROOM.half) / 5), (p) => [p.x + 5, p.z + p.y * 0.8]);
+  await breathe();
   // Its edge hangs over the side.
   const hang = new PlaneGeometry(long - 1.5, 3.4, 60, 6);
   const at = hang.getAttribute("position");
@@ -474,7 +476,7 @@ const sandal = (stock: Stock, place: Matrix4 | null, sole: number, strap: number
 /** A bathroom slipper. Nobody here owns it, and there is only the one. */
 export const oddSandal = (stock: Stock, place: Matrix4 | null): void => sandal(stock, place, 0xd9dccf, 0x1d58c4);
 
-const bits = (stock: Stock): void => {
+const bits = async (stock: Stock, breathe: () => Promise<void>): Promise<void> => {
   // The window frame behind, and its shutters.
   const { x, y, half: w, high: h } = BACK_WINDOW;
   const z = ROOM.back + 0.2;
@@ -492,6 +494,7 @@ const bits = (stock: Stock): void => {
   stock.add(mat, spot(6, FLOOR + 0.06, -19, -Math.PI / 2, 0, 0.05), 0xa88850, KIND.mat, (p) => 0.45 + 0.55 * Math.min(1, Math.hypot((p.x - SEAT.x) / 7, (p.z - SEAT.z) / 5) / 1.2), (p) => [p.x, p.y]);
   // Sandals, kicked off.
   for (const [sx, sz, turn] of [[28.4, -18.6, -1.2], [29.2, -14.9, -2.2]] as const) {
+    await breathe();
     sandal(stock, spot(sx, FLOOR + 0.25, sz, 0, turn, 0), 0x57331d, 0x8a2f1f);
   }
 };
@@ -696,13 +699,16 @@ export const buildRoom = async (breathe: () => Promise<void>, full: boolean): Pr
   stool(seat);
   if (full) {
     await breathe();
-    bed(things);
+    await bed(things, breathe);
     await breathe();
     desk(things);
+    await breathe();
     shelf(things);
     await breathe();
-    bits(things);
+    await bits(things, breathe);
+    await breathe();
     corners(things);
+    await breathe();
   }
   return { walls: walls.finish(), things: things.finish(), stool: seat.finish() };
 };

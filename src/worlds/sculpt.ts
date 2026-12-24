@@ -40,16 +40,42 @@ export interface Sculpted {
   position: Float32Array;
   normal: Float32Array;
   index: Uint32Array;
+  /** Which points of the grid are inside, one each, x first. */
+  inside: Uint8Array;
+  /** How far out in the open each point is, if that is known already. */
+  open?: Uint8Array;
 }
 
 const BLOCK = 4;
+
+/** How many grid points it takes each way to fill a box. */
+export const gridOf = (low: Point3, high: Point3, cell: number): [number, number, number] =>
+  [0, 1, 2].map((i) => Math.ceil((high[i]! - low[i]!) / cell / BLOCK) * BLOCK + 1) as [number, number, number];
+
+/** Joins up the points: `corner` says which one is in each cell of the grid, or -1. */
+export const stitch = (inside: Uint8Array, corner: Int32Array, [nx, ny, nz]: readonly [number, number, number]): Uint32Array => {
+  const id = (i: number, j: number, k: number): number => i + nx * (j + ny * k);
+  const index: number[] = [];
+  const quad = (a: number, b: number, c: number, d: number, flip: boolean): void => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) index.push(a, c, b, a, d, c);
+    else index.push(a, b, c, a, c, d);
+  };
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const here = inside[id(i, j, k)]!;
+    if (here !== inside[id(i + 1, j, k)]) quad(corner[id(i, j - 1, k - 1)]!, corner[id(i, j, k - 1)]!, corner[id(i, j, k)]!, corner[id(i, j - 1, k)]!, !here);
+    if (here !== inside[id(i, j + 1, k)]) quad(corner[id(i - 1, j, k - 1)]!, corner[id(i - 1, j, k)]!, corner[id(i, j, k)]!, corner[id(i, j, k - 1)]!, !here);
+    if (here !== inside[id(i, j, k + 1)]) quad(corner[id(i - 1, j - 1, k)]!, corner[id(i, j - 1, k)]!, corner[id(i, j, k)]!, corner[id(i - 1, j, k)]!, !here);
+  }
+  return new Uint32Array(index);
+};
 
 /**
  * Turns a shape into a smooth skin of triangles ("surface nets"). Most of the box
  * is nowhere near the surface, so it is tested in blocks first.
  */
 export const sculpt = (shape: Shape, low: Point3, high: Point3, cell: number): Sculpted => {
-  const count = [0, 1, 2].map((i) => Math.ceil((high[i]! - low[i]!) / cell / BLOCK) * BLOCK + 1) as [number, number, number];
+  const count = gridOf(low, high, cell);
   const [nx, ny, nz] = count;
   const field = new Float32Array(nx * ny * nz).fill(1);
   const id = (i: number, j: number, k: number): number => i + nx * (j + ny * k);
@@ -103,19 +129,8 @@ export const sculpt = (shape: Shape, low: Point3, high: Point3, cell: number): S
     normals.push(facing[0], facing[1], facing[2]);
   }
 
-  const index: number[] = [];
-  const quad = (a: number, b: number, c: number, d: number, flip: boolean): void => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    if (flip) index.push(a, c, b, a, d, c);
-    else index.push(a, b, c, a, c, d);
-  };
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-    const inside = field[id(i, j, k)]! < 0;
-    if (inside !== field[id(i + 1, j, k)]! < 0) quad(corner[id(i, j - 1, k - 1)]!, corner[id(i, j, k - 1)]!, corner[id(i, j, k)]!, corner[id(i, j - 1, k)]!, !inside);
-    if (inside !== field[id(i, j + 1, k)]! < 0) quad(corner[id(i - 1, j, k - 1)]!, corner[id(i - 1, j, k)]!, corner[id(i, j, k)]!, corner[id(i, j, k - 1)]!, !inside);
-    if (inside !== field[id(i, j, k + 1)]! < 0) quad(corner[id(i - 1, j - 1, k)]!, corner[id(i, j - 1, k)]!, corner[id(i, j, k)]!, corner[id(i - 1, j, k)]!, !inside);
-  }
-  return { position: new Float32Array(points), normal: new Float32Array(normals), index: new Uint32Array(index) };
+  const inside = Uint8Array.from(field, (value) => (value < 0 ? 1 : 0));
+  return { position: new Float32Array(points), normal: new Float32Array(normals), index: stitch(inside, corner, count), inside };
 };
 
 /** How much a dent or a fold is hidden from the light around it: 1 is out in the open. */
@@ -132,7 +147,7 @@ export const openness = (shape: Shape, x: number, y: number, z: number, nx: numb
 
 /** `paint` gives each point its colour, and `lay` where it falls on a cloth. */
 export const toGeometry = (
-  { position, normal, index }: Sculpted,
+  { position, normal, index, open }: Sculpted,
   around: Shape,
   reach: number,
   paint: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => Point3,
@@ -145,7 +160,7 @@ export const toGeometry = (
     const [x, y, z] = [position[i * 3]!, position[i * 3 + 1]!, position[i * 3 + 2]!];
     const [nx, ny, nz] = [normal[i * 3]!, normal[i * 3 + 1]!, normal[i * 3 + 2]!];
     tint.set(paint(x, y, z, nx, ny, nz), i * 4);
-    tint[i * 4 + 3] = openness(around, x, y, z, nx, ny, nz, reach);
+    tint[i * 4 + 3] = open ? open[i]! / 255 : openness(around, x, y, z, nx, ny, nz, reach);
     if (lay) uv.set(lay(x, y, z), i * 2);
   }
   const geometry = new BufferGeometry();

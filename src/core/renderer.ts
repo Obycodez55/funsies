@@ -1,9 +1,12 @@
 import {
   ACESFilmicToneMapping,
+  Group,
   HalfFloatType,
-  type Mesh,
+  type Material,
+  Mesh,
   type Object3D,
   PerspectiveCamera,
+  PlaneGeometry,
   Scene,
   ShaderMaterial,
   Vector2,
@@ -149,7 +152,8 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const software = gpuInfo !== null &&
     /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)));
   const quality = createQuality(IS_TOUCH, software, () => syncSize());
-  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: quality.rung.samples });
+  // How far things are is only needed while drawing. Copying that out as well costs time and heat.
+  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: quality.rung.samples, resolveDepthBuffer: false });
   const bloom = createBloom();
   let bloomOn = false;
   const finish = new ShaderMaterial(FinishShader);
@@ -191,12 +195,11 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   /** Materials are built for where they will be drawn, so point there first. */
-  const forScene = <T>(run: () => T): T => {
+  const compile = (root: Object3D, among: Scene, target: WebGLRenderTarget | null): void => {
     const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(sceneTarget);
-    const result = run();
+    renderer.setRenderTarget(target);
+    renderer.compile(root, camera, among);
     renderer.setRenderTarget(before);
-    return result;
   };
 
   const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
@@ -226,16 +229,25 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   /**
+   * Where anything that isn't in the scene yet is got ready. It has no lights: three
+   * builds a version of each material for the lights around it, so getting one ready
+   * by the scene's sun and drawing it here would build it twice, the second time with
+   * the page held up until it is done.
+   */
+  const stage = new Scene();
+
+  /**
    * Graphics cards do their last preparations when something is first drawn. Doing
    * that for the whole scene at once can stop a weak one for seconds, so draw each
    * kind of thing by itself first, where nobody sees it.
    */
-  const rehearse = async (root: Object3D, current: () => boolean): Promise<void> => {
+  const rehearse = async (root: Object3D, current: () => boolean, into: WebGLRenderTarget[] = []): Promise<void> => {
     const HIDDEN_LAYER = 31;
     // Anything not in the scene yet gets a stage of its own.
-    const elsewhere = root === scene ? null : new Scene();
-    const small = elsewhere && new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: sceneTarget.samples });
-    for (const object of oneOfEach(root)) {
+    const elsewhere = root === scene ? null : stage;
+    const small = elsewhere && !into.length ? new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: sceneTarget.samples }) : null;
+    const parts = oneOfEach(root).flatMap((object) => (into.length ? into : [small ?? sceneTarget]).map((target) => ({ object, target })));
+    for (const { object, target } of parts) {
       if (!current()) break;
       // Everything is put back before the page gets its turn, in case the scene changes.
       const drawn: Array<{ other: Object3D; mask: number }> = [];
@@ -251,7 +263,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       object.frustumCulled = false;
       elsewhere?.add(root);
       const before = renderer.getRenderTarget();
-      renderer.setRenderTarget(small ?? sceneTarget);
+      renderer.setRenderTarget(target);
       renderer.render(elsewhere ?? scene, camera);
       renderer.setRenderTarget(before);
       if (elsewhere) {
@@ -266,10 +278,11 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     small?.dispose();
   };
 
-  const prepareMaterials = async (root: Object3D, current: () => boolean): Promise<void> => {
+  const prepareMaterials = async (root: Object3D, current: () => boolean, target: WebGLRenderTarget | null = sceneTarget): Promise<void> => {
+    const among = root === scene ? scene : stage;
     if (gl.getExtension("KHR_parallel_shader_compile")) {
       // Not compileAsync: it breaks if the scene is thrown away while it waits.
-      forScene(() => renderer.compile(root, camera, scene));
+      compile(root, among, target);
       type Program = { isReady(): boolean };
       const waiting = (): boolean =>
         ((renderer.info.programs ?? []) as unknown as Program[]).some((program) => !program.isReady());
@@ -281,7 +294,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     let known = root === scene ? 0 : renderer.info.programs?.length ?? 0;
     for (const object of oneOfEach(root)) {
       if (!current()) return;
-      forScene(() => renderer.compile(object, camera, scene));
+      compile(object, among, target);
       const programs = renderer.info.programs ?? [];
       if (programs.length === known) continue;
       programs.slice(known).forEach((program) => program.getUniforms());
@@ -289,6 +302,15 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       await breathe();
     }
   };
+
+  const build = async (things: Array<Material | Object3D>, target: WebGLRenderTarget | null = sceneTarget): Promise<void> => {
+    const flat = new PlaneGeometry();
+    const all = new Group();
+    for (const thing of things) all.add("isMaterial" in thing ? new Mesh(flat, thing) : thing);
+    await prepareMaterials(all, () => true, target);
+  };
+  /** What every picture goes through last. Left to the first picture, that would wait for each of them in turn. */
+  const buildPasses = (): Promise<unknown> => Promise.all([build([finish], null), quality.rung.bloom && build(bloom.materials)]);
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -391,24 +413,24 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   /** Gets something ready that isn't in the scene yet, without holding up what is. */
-  const warm: AppContext["warm"] = async (object) => {
+  const warm: AppContext["warm"] = async (object, ...into) => {
     warming++;
     try {
       await prepareMaterials(object, () => true);
-      await rehearse(object, () => true);
+      await rehearse(object, () => true, into);
     } finally {
       warming--;
     }
   };
 
   return {
-    ctx: { scene, camera, renderer, software, setBloom, setGrade, setLens, warm },
+    ctx: { scene, camera, renderer, software, setBloom, setGrade, setLens, warm, build: (...things) => build(things) },
     software,
     async prepare(world) {
       prepared = false;
       const mine = ++preparation;
       const current = (): boolean => mine === preparation;
-      const materials = prepareMaterials(scene, current).then(() => rehearse(scene, current));
+      const materials = Promise.all([buildPasses(), prepareMaterials(scene, current)]).then(() => rehearse(scene, current));
       const limit = new Promise((resolve) => window.setTimeout(resolve, PREPARE_LIMIT_MS));
       try {
         await Promise.race([Promise.all([materials, world]), limit]);

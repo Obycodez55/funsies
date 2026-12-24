@@ -1,4 +1,4 @@
-import type { Object3D, PerspectiveCamera, Scene, ShaderMaterial, WebGLRenderer } from "three";
+import type { Material, Object3D, PerspectiveCamera, Scene, ShaderMaterial, WebGLRenderer, WebGLRenderTarget } from "three";
 import type { Audio } from "../core/audio";
 
 export type TrackerStatus =
@@ -107,8 +107,14 @@ export interface AppContext {
   setGrade(profile: GradeProfile | null): void;
   /** Lays something over the finished scene, before the glow: it gets the picture as `tScene`. null takes it off. */
   setLens(material: ShaderMaterial | null): void;
-  /** Get something ready to draw ahead of time, so it doesn't hold up the frame it first shows in. */
-  warm(object: Object3D): Promise<void>;
+  /**
+   * Get something ready to draw ahead of time, so it doesn't hold up the frame it first
+   * shows in. A graphics card gets ready afresh for each kind of target, so if it will be
+   * drawn anywhere but in the scene, call again with something small of the same kind.
+   */
+  warm(object: Object3D, ...into: WebGLRenderTarget[]): Promise<void>;
+  /** Only builds the materials, for what is drawn in some way of its own. */
+  build(...things: Array<Material | Object3D>): Promise<void>;
   audio: Audio;
 }
 

@@ -2,14 +2,14 @@ import {
   BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, Euler, Group, ImageBitmapLoader, InstancedMesh, LinearFilter, LinearMipmapLinearFilter,
   Matrix4, NoColorSpace, Quaternion, ShaderMaterial, SRGBColorSpace, Texture, Vector3, type Material, type Mesh, type Object3D,
 } from "three";
-import { IS_TOUCH } from "../shared/device";
+import { IS_TOUCH, LIGHT_SET } from "../shared/device";
+import { fileAt } from "../shared/files";
 import { clamp, smooth } from "../shared/math";
 import type { AppContext } from "../shared/types";
 import { SEA_Y } from "./fall-path";
 import { free } from "./island-green";
 import { BOULDERS, createSolid, FALLS, FIRE_AT, HOUSE_PLACE, land, PALMS, put } from "./island-land";
 import { LIGHTING } from "./island-look";
-import { LIGHT_SET } from "./island-photos";
 import { addBall, createRandom } from "./island-shapes";
 import { passes, type Pickable } from "./island-touch";
 
@@ -253,7 +253,8 @@ export interface Models {
   /** What casts a shadow and is reflected. Empty until they come. */
   group: Group;
   /** Fetches them and gets them ready, a little at a time. */
-  load(context: AppContext): Promise<void>;
+  /** `practise` gets them ready for wherever else the island is drawn. */
+  load(context: AppContext, practise: (things: Object3D) => Promise<void>): Promise<void>;
   tick(dt: number, seen: boolean): void;
   basket: Pickable;
   board: Pickable;
@@ -347,6 +348,7 @@ export const createModels = (uniforms: Uniforms, surface: Material, standIns: Ob
       geometry.setIndex(new BufferAttribute(new Uint16Array(file.slice(start + points * POINT_BYTES, start + points * POINT_BYTES + corners * 2)), 1));
       geometries.push(geometry);
       const mesh = new InstancedMesh(geometry, skins.get(name === "seeds" ? name : PARTS[name])!, places[name].length);
+      mesh.userData.still = name !== "lid" && name !== "seeds";
       places[name].forEach((place, i) => mesh.setMatrixAt(i, place));
       mesh.frustumCulled = false;
       if (name === "lid") {
@@ -370,7 +372,7 @@ export const createModels = (uniforms: Uniforms, surface: Material, standIns: Ob
     group,
     basket: pick("basket", BASKET_AT, 0.34),
     board: pick("board", BOARD_AT, 0.5),
-    async load(context) {
+    async load(context, practise) {
       const loader = new ImageBitmapLoader();
       loader.setOptions({ colorSpaceConversion: "none", premultiplyAlpha: "none" });
       const picture = async (name: Skin, part: "tone" | "bump"): Promise<Texture> => {
@@ -381,14 +383,14 @@ export const createModels = (uniforms: Uniforms, surface: Material, standIns: Ob
         texture.colorSpace = part === "tone" ? SRGBColorSpace : NoColorSpace;
         texture.anisotropy = IS_TOUCH ? 1 : 4;
         texture.flipY = false;
-        texture.image = await loader.loadAsync(`${FOLDER}${name}-${part}.webp`);
+        texture.image = await loader.loadAsync(fileAt(`${FOLDER}${name}-${part}.webp`));
         return texture;
       };
       const parent = standIns.parent;
       try {
         const names = Object.keys(SKINS) as Skin[];
         const [file, ...pairs] = await Promise.all([
-          fetch(`${FOLDER}shapes.bin`).then((answer) => {
+          fetch(fileAt(`${FOLDER}shapes.bin`)).then((answer) => {
             // A missing file can come back as the page itself.
             if (!answer.ok || answer.headers.get("content-type")?.includes("text/html")) throw new Error("no shapes");
             return answer.arrayBuffer();
@@ -412,6 +414,7 @@ export const createModels = (uniforms: Uniforms, surface: Material, standIns: Ob
         await build(file, skins);
         if (gone) return drop();
         await context.warm(group);
+        await practise(group);
         if (gone) return drop();
         parent?.add(group);
         ready = true;

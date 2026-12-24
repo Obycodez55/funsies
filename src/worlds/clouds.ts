@@ -123,6 +123,8 @@ export const createClouds = (rig: Rig, camera: PerspectiveCamera, clock: Clock) 
 
   return {
     mesh,
+    /** Drawn into a little picture of its own, which `mesh` then lays over everything. */
+    march,
     /** `amount` thickens the cloud from nothing; `fog` closes the view completely. */
     draw(renderer: WebGLRenderer, amount: number, fog: number): void {
       mesh.visible = amount > 0.001 || fog > 0.001;

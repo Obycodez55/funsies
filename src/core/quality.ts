@@ -61,6 +61,7 @@ const HITCH_SECONDS = 0.4;
 const EARLY = 0.8;
 /** Frames this slow mean a long way to go, so don't take it one step at a time. */
 const CRAWLING_SECONDS = 0.1;
+const SURE = 2;
 /** Steady for this long, try one step finer again. Each time that fails, wait longer. */
 const RETRY_SECONDS = 4;
 const CRAWLED_RETRY_SECONDS = 30;
@@ -100,8 +101,10 @@ export const createQuality = (touch: boolean, software: boolean, changed: () => 
    */
   let turnSeconds = 0;
   let heardAt = -Infinity;
-  let listening: { turns: number[]; took: number } | null = null;
+  let listening: { turns: number[]; took: number; crawling: boolean } | null = null;
   let quickTurns = 0;
+  /** The benefit of the doubt has been given, and it hasn't been on time since. */
+  let doubted = false;
 
   /** What the frames being watched came to: in seconds, in frames' worth of time, and how many. */
   const watched = { seconds: 0, worth: 0, frames: 0, crawling: 0 };
@@ -163,7 +166,8 @@ export const createQuality = (touch: boolean, software: boolean, changed: () => 
       retryAfter = RETRY_SECONDS;
       sinceRaised = Infinity;
     }
-    if (watched.seconds < WATCH_SECONDS) return;
+    // In doubt, a few more like that are enough to be sure.
+    if (watched.seconds < WATCH_SECONDS && !(doubted && watched.crawling >= SURE)) return;
 
     const { seconds, worth, frames, crawling } = watched;
     watchAfresh();
@@ -171,19 +175,17 @@ export const createQuality = (touch: boolean, software: boolean, changed: () => 
     if (lateness > BEHIND) {
       steady = 0;
       if (crawling > frames / 2) {
-        if (at === bottom) return;
-        retryAfter = Math.min(Math.max(retryAfter * 3, CRAWLED_RETRY_SECONDS), LONGEST_RETRY_SECONDS);
-        sinceRaised = Infinity;
-        descent = null;
-        goTo(bottom);
+        // The way back up is long, so make sure of this every time.
+        if (at !== bottom) listening = { turns: [], took: seconds / frames, crawling: true };
       } else if (now > leaveUntil && at < floor) {
         // Before giving anything up, make sure it is the drawing that is slow.
-        if (now - heardAt > HEARD_SECONDS) listening = { turns: [], took: seconds / frames };
+        if (now - heardAt > HEARD_SECONDS) listening = { turns: [], took: seconds / frames, crawling: false };
         else stepDown(now, seconds / frames);
       }
       return;
     }
     descent = null;
+    doubted = false;
     steady = lateness < ON_TIME ? steady + seconds : 0;
     if (software || at === 0 || steady < retryAfter) return;
     // While nothing asks for a faster rate, there is no telling whether it would hold.
@@ -194,14 +196,28 @@ export const createQuality = (touch: boolean, software: boolean, changed: () => 
 
   /** Nothing drawn for a few turns: how soon does the next one come? */
   const listen = (turn: number, now: number): void => {
-    const { turns, took } = listening!;
+    const { turns, took, crawling } = listening!;
     turns.push(turn);
     if (turns.length < LISTEN_TURNS) return;
-    const [, middle] = turns.slice(SETTLE_TURNS).sort((a, b) => a - b) as [number, number, number];
+    const [, middle, longest] = turns.slice(SETTLE_TURNS).sort((a, b) => a - b) as [number, number, number];
     listening = null;
+    // Slow with nothing drawn too: the page is busy, or the browser is holding it back.
+    // Or it was until a moment ago, though that could be the last frame still being drawn, so only once.
+    const still = longest >= SLOWEST_TURN;
+    if (still || (crawling && !doubted && turns[0]! >= SLOWEST_TURN)) {
+      if (!still) doubted = true;
+      excused = true;
+      return watchAfresh();
+    }
+    if (crawling) {
+      retryAfter = Math.min(Math.max(retryAfter * 3, CRAWLED_RETRY_SECONDS), LONGEST_RETRY_SECONDS);
+      sinceRaised = Infinity;
+      descent = null;
+      return goTo(bottom);
+    }
     heardAt = now;
     quickTurns = 0;
-    turnSeconds = middle * ladder[0]!.rate > ON_TIME && middle < SLOWEST_TURN ? middle : 0;
+    turnSeconds = middle * ladder[0]!.rate > ON_TIME ? middle : 0;
     excused = true;
     watchAfresh();
     if (took / due(at) > BEHIND) stepDown(now, took);

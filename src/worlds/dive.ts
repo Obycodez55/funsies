@@ -1,5 +1,6 @@
 import { Mesh, PlaneGeometry, Vector3 } from "three";
 import { physicalScreenCm } from "../core/camera";
+import { createBreather } from "../shared/breathe";
 import { IS_TOUCH } from "../shared/device";
 import { clamp, smooth } from "../shared/math";
 import type { AppContext, FrameState, Skill, ViewportSize } from "../shared/types";
@@ -28,8 +29,6 @@ const CLICK_SECONDS = 0.6;
 const REMEMBER_SECONDS = 45;
 /** Lets the island settle before the sea is made, so neither trips over the other. */
 const PREPARE_AFTER_SECONDS = 1.5;
-
-const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
 
 type Island = ReturnType<typeof createIslandWorld>;
 
@@ -66,12 +65,14 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
   const make = async (): Promise<void> => {
     if (making || !island.waves) return;
     making = true;
+    const breathe = createBreather();
     await sea.init(ctx, island.waves, breathe);
     if (gone) return sea.dispose();
     sea.sleep(true);
     sea.resize(size);
     sea.update(0, 1, island.hour, { rush: 0 });
-    sea.rehearse();
+    await sea.rehearse();
+    if (gone) return sea.dispose();
     await breathe();
     await ctx.warm(sea.root);
     const glass = new Mesh(new PlaneGeometry(2, 2), plunge.material);
