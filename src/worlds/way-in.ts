@@ -131,6 +131,10 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
     get peering(): boolean {
       return inside && room.peering;
     },
+    /** There is something to see through it now, so come closer. */
+    lookIn(): void {
+      room.lookIn();
+    },
     /** What the telescope looks through: the sky as it is at this hour. */
     get air(): Air {
       const rain = rainNow();

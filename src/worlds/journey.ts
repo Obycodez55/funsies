@@ -17,6 +17,7 @@ import { createPassage } from "./passage";
 import { createPush } from "./push";
 import { spaceBloomProfile } from "../shared/postfx";
 import { createSpaceWorld } from "./space";
+import { fetchSpaceEarly } from "./space-pictures";
 import type { WayIn } from "./way-in";
 import { physicalScreenCm } from "../core/camera";
 
@@ -389,6 +390,8 @@ export const createJourney = (fromFirstPage = false, start: Where = "space"): Sc
   /** What a link needs before you can arrive: the island, then whatever is past it. */
   const prepareStart = async (): Promise<void> => {
     await prepare();
+    // The telescope is right there as you come in, with all of space to fetch before it shows anything.
+    if (start === "room") fetchSpaceEarly();
     if (start === "sea") await dive?.prepare();
     else if (start === "room") await wayIn?.prepare();
     startReady = ready;
@@ -508,8 +511,9 @@ export const createJourney = (fromFirstPage = false, start: Where = "space"): Sc
       if (!wayIn?.peering || wayIn.travelling) return false;
       void prepareEyepiece();
       bringSpace();
-      // Came by a link, and space isn't here yet. It won't be long.
+      // Came by a link, and space isn't here yet. You stay where you are until it is.
       if (!eyeReady || !space.ready) return false;
+      wayIn.lookIn();
       eyeing = { stage: "closing", dark: 0, age: 0, steady: 0 };
     }
     if (eyeing.stage === "closing") {

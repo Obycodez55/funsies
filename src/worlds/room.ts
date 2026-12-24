@@ -45,6 +45,7 @@ const ASKED_HOUR = new URLSearchParams(window.location.search).get("hour");
 /** What has to fit: him, from side to side and top to toe. */
 const FITS = { wide: 14.6, both: 19.5, tall: 32 };
 const CLOSEST = 2.4;
+const WINK_EVERY = 1.9;
 /** How far past the closest you can come before you put your eye to the telescope. */
 const PEER_NEEDED = Math.log(1.35);
 /** One touch to swing it, and another once you have seen that. */
@@ -69,8 +70,10 @@ export interface RoomWorld extends SceneModule {
   knows(animals: Parameters<Life["knows"]>[0]): void;
   /** Has everything ready to be drawn. */
   warm(): Promise<void>;
-  /** You want to put your eye to the telescope. */
+  /** You want to put your eye to the telescope. It may be a while before there is anything to see. */
   readonly peering: boolean;
+  /** Now there is: come closer. */
+  lookIn(): void;
   /** How brightly it is lit in there, 0 to 1, and whether you were the one to put the light out. */
   readonly alight: number;
   readonly darkened: boolean;
@@ -93,6 +96,9 @@ export const createRoom = (): RoomWorld => {
   let kite: Mesh | null = null;
   let scope: Telescope | null = null;
   let peering = false;
+  /** On the way to the glass, and past changing your mind. */
+  let looking = false;
+  let winkAt = 0;
   let swungAt = -Infinity;
   const lean = createPush(PEER_NEEDED, true);
   /** How long you have been in here with what he lost. */
@@ -506,7 +512,7 @@ export const createRoom = (): RoomWorld => {
   /** Never found quite the same twice running. */
   const arrive = (): void => {
     wall?.refresh();
-    peering = false;
+    peering = looking = false;
     if (scope) scope.tried = false;
     if (stray) stray.visible = hasFound("sandal");
     if (kite) kite.visible = jupiter() !== "hung";
@@ -687,9 +693,6 @@ export const createRoom = (): RoomWorld => {
     if (!scope || now - swungAt < SWING_SECONDS) return;
     if (sure || scope.tried) {
       peering = true;
-      const at = spare.copy(scope.eye).project(ctx!.camera);
-      if (zoom.now < 1.05) [zoom.x, zoom.y] = [clamp(at.x, -1, 1), clamp(at.y, -1, 1)];
-      zoom.want = CLOSEST;
       return;
     }
     swungAt = now;
@@ -702,6 +705,24 @@ export const createRoom = (): RoomWorld => {
     if (shower.now > 0.3) return life?.scope(true);
     life?.scope();
   };
+  const comeCloser = (): void => {
+    if (!scope || !ctx || !peering || looking) return;
+    looking = true;
+    const at = spare.copy(scope.eye).project(ctx.camera);
+    if (zoom.now < 1.05) [zoom.x, zoom.y] = [clamp(at.x, -1, 1), clamp(at.y, -1, 1)];
+    zoom.want = CLOSEST;
+  };
+  /** Off doing something else while there was nothing to see yet. */
+  const thinkAgain = (): void => {
+    if (!looking) peering = false;
+  };
+  /** The glass keeps catching the light until there is something to see in it. */
+  const wink = (dt: number): void => {
+    if (!peering || looking) return void (winkAt = 0);
+    if ((winkAt -= dt) > 0) return;
+    winkAt = WINK_EVERY;
+    scope?.gleam();
+  };
   /** Where on the screen you are coming closer to. */
   const middleOf = (at: { x: number; y: number }): void => {
     // Kept in view as you come, however near the edge it is.
@@ -712,6 +733,7 @@ export const createRoom = (): RoomWorld => {
   const touch = (what: What, at: Vector3): void => {
     life?.company(what === "ear");
     if (what === "telescope") return tryTelescope();
+    thinkAgain();
     if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "bulb", "door", "goat", "sheet", "gap"].includes(what)) sister.slighted();
     if (what === "bulb") return void (life?.join() || trip());
     // Poking someone who is cheering is cheering.
@@ -745,10 +767,12 @@ export const createRoom = (): RoomWorld => {
     for (const command of commands) {
       if (command.type === "visit") {
         // A quick tap can be over before it is ever seen as a hand closing.
-        const met = time - touchedAt > 0.4 ? find(command.x, command.y) : null;
+        const fresh = time - touchedAt > 0.4;
+        const met = fresh ? find(command.x, command.y) : null;
         const was = grip ?? lastGrip;
         // Letting go of something you carried isn't a tap.
         if (was?.took) continue;
+        if (fresh && !met) thinkAgain();
         if (!met && lampNow() > 0.4) {
           touchedAt = time;
           skills.push("touch");
@@ -762,10 +786,12 @@ export const createRoom = (): RoomWorld => {
         if (command.at && zoom.now < 1.05) middleOf(command.at);
         const past = Math.log((zoom.want * command.by) / CLOSEST);
         zoom.want = clamp(zoom.want * command.by, 1, CLOSEST);
+        if (command.by < 1) thinkAgain();
         const { x, y } = command.at ?? zoom;
         if (command.by > 1) lean.nudge(past > 0 && find(x, y)?.what === "telescope" ? past : 0);
         skills.push("zoom");
       } else if (command.type === "home") {
+        thinkAgain();
         zoom.want = 1;
         peek.tx = peek.ty = 0;
       } else if (command.type === "hop") {
@@ -778,6 +804,7 @@ export const createRoom = (): RoomWorld => {
       } else if (command.type === "touch" && ade) {
         const { thing } = command;
         whose = ade;
+        if (thing !== "telescope") thinkAgain();
         life?.company(thing === "ear");
         skills.push("touch");
         if (thing === "head") for (let i = 0; i < 24; i++) ade.stroke(centre("head").add(new Vector3(1.5, 0, 0)), 0.3, 0, 0.03);
@@ -892,6 +919,7 @@ export const createRoom = (): RoomWorld => {
         }
       }
       grip.since += dt;
+      if (grip.what !== "telescope") thinkAgain();
       grip.moved += Math.hypot(hand.stepX, hand.stepY);
       const at = eye.clone().addScaledVector(aim(hand.x, hand.y), (SEAT.z + 2 - eye.z) / Math.min(aim(hand.x, hand.y).z, -0.1));
       grip.up += hand.stepY;
@@ -1007,6 +1035,7 @@ export const createRoom = (): RoomWorld => {
     get peering() {
       return peering;
     },
+    lookIn: comeCloser,
     get alight() {
       return Math.max(lit.value, power.bright);
     },
@@ -1014,7 +1043,7 @@ export const createRoom = (): RoomWorld => {
       return byHand && !burning && power.bright < 0.1;
     },
     get moving() {
-      return (ade?.busy ?? false) || (sister?.here ? sister.child.busy : false) || (toys?.moving ?? false) || (extras?.moving ?? false) || (scope?.moving ?? false) || peering || (goat?.busy ?? false) || (wall?.busy ?? false) || puppets.uPuppetMore.value.y > 0;
+      return (ade?.busy ?? false) || (sister?.here ? sister.child.busy : false) || (toys?.moving ?? false) || (extras?.moving ?? false) || (scope?.moving ?? false) || looking || (goat?.busy ?? false) || (wall?.busy ?? false) || puppets.uPuppetMore.value.y > 0;
     },
     init(context) {
       ctx = context;
@@ -1051,6 +1080,7 @@ export const createRoom = (): RoomWorld => {
         lean.reset();
         tryTelescope(true);
       }
+      wink(step);
       fidgets.update(step, !state.active && behind <= 0 && !life.still && !life.listening && !(sister?.abed ?? false));
       tend(step);
       setLight();
@@ -1080,7 +1110,7 @@ export const createRoom = (): RoomWorld => {
         grip = lastGrip = null;
         zoom.now = zoom.want = 1;
         peek.x = peek.y = peek.tx = peek.ty = 0;
-        peering = false;
+        peering = looking = false;
         lean.reset();
       } else dress();
       voice?.rest(on);

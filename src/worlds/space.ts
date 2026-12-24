@@ -10,7 +10,6 @@ import {
   Group,
   HalfFloatType,
   HemisphereLight,
-  ImageBitmapLoader,
   InstancedMesh,
   Light,
   Material,
@@ -38,8 +37,6 @@ import type { Voice } from "../core/audio";
 import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
-import { LIGHT_SET } from "../shared/device";
-import { fileAt } from "../shared/files";
 import { clamp, smooth } from "../shared/math";
 import { spun } from "../shared/dizzy";
 import { find } from "../shared/finds";
@@ -66,6 +63,7 @@ import { createCrossing, CROSSING_Z } from "./crossing";
 import { createSpaceDanfo, DANFO_Z } from "./space-danfo";
 import { createSpaceKite } from "./space-kite";
 import { createPluto } from "./space-pluto";
+import { pictureOf } from "./space-pictures";
 
 /**
  * Space as a shallow box behind the screen, in real centimetres with the glass
@@ -110,8 +108,6 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
   const clock = { value: 0 };
 
-  const pictures = new ImageBitmapLoader();
-  pictures.setOptions({ colorSpaceConversion: "none", premultiplyAlpha: "none" });
   let disposed = false;
   let toLoad = 0;
   const outOfSight: Array<() => void> = [];
@@ -128,7 +124,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     textures.push(texture);
     const fetchIt = async (): Promise<void> => {
       try {
-        const picture = await pictures.loadAsync(fileAt(`/textures/planets/${LIGHT_SET ? "light/" : ""}${name}.webp`));
+        const picture = await pictureOf(name);
         if (disposed) return picture.close();
         texture.image = picture;
         texture.needsUpdate = true;
