@@ -94,15 +94,15 @@ Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it a
 
 ## Letting Ade understand
 
-It is off on the public site. To use it on your own computer, copy `.env.example` to `.env.local`, put a Gemini key in it, and run `pnpm dev`. Then tap Ade's ear and choose "Let him understand". `/voice-test.html` counts how often he gets it right with your voice. `/voice-sound.html` plays your voice back at four heights, for choosing how Ade sounds.
+It is on at funsies.obycodez.com, for grown-up friends who are sent the link. To turn it off, remove `ADE_UNDERSTANDS` and `GEMINI_API_KEY` in Vercel and deploy again. To use it on your own computer, copy `.env.example` to `.env.local`, put a Gemini key in it, and run `pnpm dev`. Then tap Ade's ear and choose "Let him understand". `/voice-test.html` counts how often he gets it right with your voice. `/voice-sound.html` plays your voice back at four heights, for choosing how Ade sounds.
 
-Before turning it on for anyone else:
+Before sharing it any wider:
 
-- **Gemini is for adults only.** [Google's terms](https://ai.google.dev/gemini-api/terms) don't allow it in anything people under 18 are likely to use, paid or not. That is fine for a link shared with grown-up friends, not for the public site. For that, replace `askGemini` in `api/understand.ts`, the only place that knows about Gemini.
+- **Gemini is for adults only.** [Google's terms](https://ai.google.dev/gemini-api/terms) don't allow it in anything people under 18 are likely to use, paid or not. That is fine for grown-up friends, not for everyone. For that, replace `askGemini` in `api/understand.ts`, the only place that knows about Gemini.
 - Change the words in `src/ui/voice-choice.ts` to say who gets the recording and what they do with it.
 - Add a rate limit for `/api/understand` in Vercel's firewall. The limits in the function are kept separately by each copy of it.
 - Set a spending limit with whoever provides the AI.
-- Then set the key and `ADE_UNDERSTANDS=1` in Vercel, and deploy.
+- It needs the key and `ADE_UNDERSTANDS=1` in Vercel, set before deploying.
 
 ## Projection Model
 
