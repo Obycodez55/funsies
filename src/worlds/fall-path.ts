@@ -22,8 +22,25 @@ const height = track([[0.12, 1500], [0.3, 980], [0.46, 540], [0.6, 262], [0.74, 
 const back = track([[0.12, 1900], [0.3, 1230], [0.46, 740], [0.6, 392], [0.74, 200], [0.88, 58], [0.95, 13], [1, 0]]);
 const pitch = track([[0.12, 0.72], [0.3, 0.74], [0.46, 0.72], [0.6, 0.53], [0.74, 0.40], [0.88, 0.11], [1, 0]]);
 
-/** The light's slow blink, 0 to 1. The same from space as from the sea. */
-export const blink = (time: number): number => Math.pow(0.5 + 0.5 * Math.cos((time * Math.PI * 2) / 2.8), 3);
+/** Ade's own rhythm, in seconds: he signals it with his lantern, and beats it on his drum. Something in the sea has picked it up. */
+export const BEATS = [0, 0.7, 1.12, 1.82] as const;
+export const ROUND = 4.6;
+/** The light, 0 to 1. The same from space as from the sea. */
+export const blink = (time: number): number => {
+  const t = ((time % ROUND) + ROUND) % ROUND;
+  let lit = 0;
+  for (const beat of BEATS) {
+    // The last glow of a round runs into the next, and each comes on just before its beat.
+    const since = ((t - beat + 0.1 + ROUND) % ROUND) - 0.1;
+    lit = Math.max(lit, since < 0 ? smooth(-0.1, 0, since) : Math.exp(-((since / 0.26) ** 2)));
+  }
+  return lit;
+};
+/** Which beat fell in the last `dt` seconds, or -1. */
+export const beatIn = (time: number, dt: number): number => {
+  const t = ((time % ROUND) + ROUND) % ROUND;
+  return BEATS.findIndex((beat) => (t - beat + ROUND) % ROUND < dt);
+};
 
 /** Never let a lowered head dip under the water. */
 const CLEARANCE = 2.2;

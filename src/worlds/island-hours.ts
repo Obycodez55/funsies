@@ -140,6 +140,26 @@ export const createHours = () => {
     lamp.value = lerp(lamp.value, Math.max(lamp.value, 0.42), rain);
   };
   const cool = new Vector3();
+  /** Dust on the wind: the blue goes milky, the far side of everything pale and tan, and the sun a soft disc. */
+  const dustOver = (dust: number): void => {
+    if (dust <= 0) return;
+    const tan = (name: (typeof COLOURS)[number], bright: number, most: number): void => {
+      const { x, y, z } = colour[name].value;
+      const level = (0.3 * x + 0.5 * y + 0.2 * z) * bright;
+      colour[name].value.lerp(cool.set(1.38, 1.0, 0.5).multiplyScalar(level), dust * most);
+    };
+    tan("top", 1.7, 0.92);
+    tan("mid", 1.35, 0.95);
+    tan("band", 1.2, 0.95);
+    tan("cloud", 0.8, 0.75);
+    tan("shade", 1.05, 0.85);
+    tan("up", 1.0, 0.5);
+    tan("deep", 0.95, 0.35);
+    colour.fire.value.multiplyScalar(1 - 0.3 * dust);
+    colour.key.value.multiplyScalar(1 - 0.22 * dust);
+    orb.value.multiplyScalar(1 - 0.72 * dust);
+    star.value *= 1 - 0.45 * dust;
+  };
 
   return {
     uniforms: {
@@ -153,7 +173,7 @@ export const createHours = () => {
     get day(): number {
       return day;
     },
-    set(time: number, rain = 0, rainbow = 0): void {
+    set(time: number, rain = 0, rainbow = 0, dust = 0): void {
       const hour = ((time % 24) + 24) % 24;
       let i = 0;
       while (hour > DAY[i + 1]![0]) i++;
@@ -195,6 +215,8 @@ export const createHours = () => {
       const late = hour > SUNSET ? hour - SUNSET : hour < SUNRISE ? hour + 24 - SUNSET : 0;
       heading(late > 0 ? lerp(SUNSET_TURN, RISE_TURN, smooth(3, 9, late)) : turn, 0, sunFlat.value);
       bow.value = rainbow * day * (1 - rain);
+      // You mostly see it by daylight.
+      dustOver(dust * (1 - rain) * lerp(0.35, 1, day));
       cloudOver(rain);
     },
   };

@@ -2,32 +2,11 @@ import { type BufferAttribute, type BufferGeometry, Mesh, PlaneGeometry, type Sh
 import { clamp, smooth } from "../shared/math";
 import type { Ade } from "./ade";
 import type { Step } from "./ade-feet";
-import { SUNSET } from "./island-hours";
 import { createStock, FLOOR, KIND, SEAT } from "./room-set";
 import { stoolAt } from "./room-spots";
 
-/**
- * When he prays, by the sun over Lagos: before sunrise, past noon, mid-afternoon,
- * just after sunset, and once it is dark.
- */
-export const PRAYERS = [5.2, 12.9, 16.1, SUNSET + 0.05, 19.75];
-/** Come in this long after, and you still find him at it. */
-const WITHIN_HOURS = 0.6;
 /** Mecca from here is 63 degrees east of north. The far window looks just south of west, so it lies behind you, a little to the right. */
 export const QIBLA = 0.28;
-
-/** Which prayer it is time for, counted from the start of the first day, or null between them. */
-export const prayerAt = (hour: number): number | null => {
-  const day = Math.floor(hour / 24);
-  const i = PRAYERS.findIndex((at) => hour - day * 24 >= at && hour - day * 24 < at + WITHIN_HOURS);
-  return i < 0 ? null : day * PRAYERS.length + i;
-};
-
-const ofDay = (hour: number): number => ((hour % 24) + 24) % 24;
-/** The middle of the night, when both of them are in bed. */
-export const isDeep = (hour: number): boolean => ofDay(hour) > 22.6 || ofDay(hour) < PRAYERS[0]!;
-/** Nobody is still in bed for the night by now. */
-export const isDay = (hour: number): boolean => ofDay(hour) > 5.95 && ofDay(hour) < 21;
 
 /** Where something held in both hands is. */
 export const held = (child: Ade, out: Vector3, high = 3.45, ahead = 4.1): Vector3 => child.root.localToWorld(out.set(0, high, ahead));

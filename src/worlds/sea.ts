@@ -6,14 +6,16 @@ import { createSeaEngine, type From } from "../core/sea-sound";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { drawn } from "../shared/drawn";
 import { find } from "../shared/finds";
+import { jupiter, moveJupiter } from "../shared/jupiter";
 import { clamp, lerp, smooth } from "../shared/math";
 import { defaultGradeProfile } from "../shared/postfx";
 import type { AppContext, ViewportSize } from "../shared/types";
-import { SCREEN_VERTEX } from "./fall-path";
+import { blink, ROUND, SCREEN_VERTEX } from "./fall-path";
 import { createJelly, createShapes, createSwarm, type Jelly } from "./jellyfish";
 import { createAloft } from "./sea-aloft";
 import { createFish } from "./fish";
 import { createOctopus, OCTOPUS_AT } from "./octopus";
+import { createSeaJupiter } from "./sea-jupiter";
 import { createSeaHours } from "./sea-hours";
 import { createSeaLand, DANFO_AT, meetsDanfo } from "./sea-land";
 import { createBeams, createOpenWater, createSnow, createStirs, STIRS, TOP } from "./sea-look";
@@ -78,7 +80,7 @@ export const createSeaWorld = () => {
   const wanted = { turn: 0, lift: 0, zoom: 1, friend: 0 };
   let restless = 0;
   let voice: Voice<ReturnType<typeof createSeaEngine>> | null = null;
-  let made: { aloft: ReturnType<typeof createAloft>; fish: ReturnType<typeof createFish>; whale: ReturnType<typeof createWhale>; octopus: ReturnType<typeof createOctopus>; land: ReturnType<typeof createSeaLand>; beams: ReturnType<typeof createBeams>; swarm: ReturnType<typeof createSwarm>; shapes: ReturnType<typeof createShapes>; jellies: Jelly[]; loose: Array<Mesh<PlaneGeometry, ShaderMaterial> | ReturnType<typeof createSnow>> } | null = null;
+  let made: { aloft: ReturnType<typeof createAloft>; fish: ReturnType<typeof createFish>; whale: ReturnType<typeof createWhale>; octopus: ReturnType<typeof createOctopus>; ball: ReturnType<typeof createSeaJupiter>; land: ReturnType<typeof createSeaLand>; beams: ReturnType<typeof createBeams>; swarm: ReturnType<typeof createSwarm>; shapes: ReturnType<typeof createShapes>; jellies: Jelly[]; loose: Array<Mesh<PlaneGeometry, ShaderMaterial> | ReturnType<typeof createSnow>> } | null = null;
   /** Light on its way to the others. */
   let news: Array<{ jelly: Jelly; from: Vector3; in: number; which: number }> = [];
   /** Where each hand last was, in the water. */
@@ -125,6 +127,16 @@ export const createSeaWorld = () => {
     const toward = look(x, y);
     away.copy(HERO_AT).sub(eye);
     return spot.copy(eye).addScaledVector(toward, away.length() - 3.5);
+  };
+  /** Asked about its treasure, it shows it off. Asked again, it lets you have it. */
+  const ask = (): void => {
+    if (!made || made.whale.here || made.octopus.afraid > 0.3) return;
+    made.octopus.delight();
+    if (made.ball.ask()) {
+      calls?.playing?.pop(from(made.ball.mesh.position).side, true);
+      moveJupiter("yours");
+      find("jupiter");
+    } else voice?.playing?.octopus("notice", from(made.octopus.at));
   };
   /** A point of the glass itself, just inside. */
   const onGlass = (x: number, y: number, to: Vector3): Vector3 => to.set((x * screen.width) / 2, (y * screen.height) / 2, -0.35 * fit).applyMatrix4(inverse);
@@ -181,14 +193,15 @@ export const createSeaWorld = () => {
       const aloft = createAloft(shared);
       const swarm = createSwarm(shared);
       const octopus = createOctopus(shared);
+      const ball = createSeaJupiter(shared);
       await breathe();
       const fish = createFish({ ...shared, uHero: { value: hero.body } });
       const whale = createWhale({ ...shared, uHero: { value: hero.body } }, pass);
       await breathe();
       const snow = createSnow(shared);
       snow.renderOrder = 12;
-      made = { aloft, fish, whale, octopus, land, beams, swarm, shapes, jellies, loose: [open, snow] };
-      root.add(open, land.root, aloft.root, octopus.root, fish.root, whale.root, beams.mesh, swarm.root, ...jellies.map((jelly) => jelly.root), snow);
+      made = { aloft, fish, whale, octopus, ball, land, beams, swarm, shapes, jellies, loose: [open, snow] };
+      root.add(open, land.root, aloft.root, octopus.root, ball.mesh, fish.root, whale.root, beams.mesh, swarm.root, ...jellies.map((jelly) => jelly.root), snow);
       voice = context.audio.add(createSeaEngine);
       voice.rest(true);
       calls = context.audio.add(createCalls);
@@ -301,7 +314,8 @@ export const createSeaWorld = () => {
         project: (point) => inScene.copy(point).applyMatrix4(root.matrixWorld).project(camera),
       });
       if (taken) calls?.playing?.pop(from(octopus.at).side, taken === "took");
-      octopus.update(Math.min(dt, 0.05), { carry: thief.carry, eye, distance: camera.position.z, closer: (now.zoom - 1) * 0.45, finger: playing || fingerFor > 0 ? finger : null, face, front, night });
+      made.ball.update(Math.min(dt, 0.05), octopus, onGlass(0, -1.5, mine), night);
+      octopus.update(Math.min(dt, 0.05), { keeps: made.ball.kept, carry: thief.carry, eye, distance: camera.position.z, closer: (now.zoom - 1) * 0.45, finger: playing || fingerFor > 0 ? finger : null, face, front, night });
       for (const event of octopus.take()) {
         if (event === "notice") met = true;
         if (event === "fright") for (let i = 0; i < 4; i++) stirAt(spot.copy(octopus.at).add(away.set(Math.random() * 3 - 2, 1 + Math.random() * 2, 1)), 1);
@@ -323,7 +337,10 @@ export const createSeaWorld = () => {
       if (made.fish.bus.full) flicker = 1.25;
       if (honked > 0) flicker = Math.sin(honked * 34) > 0 ? 1.9 : 0.1;
       else if (flicker > 1.3) flicker = 1;
-      lamp.value += (flicker * (0.45 + 0.75 * night) - lamp.value) * (1 - Math.exp(-dt / 0.03));
+      // It has picked up a rhythm from somewhere.
+      const signals = jupiter() === "sea" && honked === 0 && !made.fish.bus.full && clock.value % (ROUND * 3) < ROUND * 2;
+      const bulb = signals ? lerp(0.08, 1.5, blink(clock.value)) : flicker;
+      lamp.value += (bulb * (0.45 + 0.75 * night) - lamp.value) * (1 - Math.exp(-dt / 0.03));
 
       voice?.playing?.update(dt, { under: smooth(0, 0.5, under), rush: sound.rush, stir: Math.min(stirring, 1), side: stirSide, whale: whale.near, whaleSide: from(whale.eyeAt).side });
       seeAsFarAs(camera, SIGHT_CM);
@@ -405,7 +422,7 @@ export const createSeaWorld = () => {
     over(x: number, y: number): "surface" | "jelly" | "octopus" | "whale" | "danfo" | "water" {
       if (!ctx || !made) return "water";
       const toward = look(x, y).clone();
-      if (made.octopus.find(eye, toward)) return "octopus";
+      if (made.ball.meets(eye, toward) || made.octopus.find(eye, toward)) return "octopus";
       const found = this.find(x, y);
       if (found?.jelly) return "jelly";
       if (made.whale.find(eye, toward)) return "whale";
@@ -468,13 +485,15 @@ export const createSeaWorld = () => {
       find("sea-danfo");
     },
     pet(x: number, y: number): void {
+      if (made?.ball.meets(eye, look(x, y))) return ask();
       const at = made?.octopus.find(eye, look(x, y));
       if (at) made!.octopus.touch(at);
     },
     /** Its own key: a hand held out to it. */
     call(): void {
       if (!made) return;
-      made.octopus.touch(spot.copy(made.octopus.at).add(away.set(-0.4, 1.4, 1.2)).clone());
+      if (made.ball.kept) ask();
+      else made.octopus.touch(spot.copy(made.octopus.at).add(away.set(-0.4, 1.4, 1.2)).clone());
       onGlass(0.24, -0.2, finger);
       fingerFor = 2.6;
     },
@@ -577,6 +596,7 @@ export const createSeaWorld = () => {
       thief.dispose();
       if (!made) return;
       made.octopus.dispose();
+      made.ball.dispose();
       made.fish.dispose();
       made.whale.dispose();
       made.land.dispose();

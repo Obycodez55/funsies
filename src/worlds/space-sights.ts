@@ -157,6 +157,17 @@ const MOON_SURFACE = {
     }
     ground = mix(ground, vec3(0.20, 0.36, 0.46), cracks * 0.75);
     ground *= 0.86 + 0.28 * fbm(vUnit * 40.0);`,
+  /** Pluto: tan and rusty, with its pale heart of ice. */
+  heart: /* glsl */ `
+    vec3 q = vUnit * 2.3;
+    vec3 bend = vec3(fbm(q), fbm(q + 4.7), fbm(q + 8.1)) - 0.45;
+    vec3 ground = mix(vec3(0.17, 0.085, 0.05), vec3(0.50, 0.37, 0.25), smoothstep(0.30, 0.56, fbm(vUnit * 2.6 + bend)));
+    ground = mix(ground, vec3(0.15, 0.07, 0.045), smoothstep(0.24, 0.10, abs(vUnit.y + 0.62 + 0.2 * bend.x)) * 0.8);
+    vec2 h = vec2(vUnit.x, vUnit.y - 0.03) * 1.55 + bend.xy * 0.10;
+    h.y -= 0.62 * sqrt(abs(h.x) + 0.004) - 0.16;
+    float heart = smoothstep(0.76, 0.68, length(h)) * step(0.0, vUnit.z);
+    ground = mix(ground, vec3(0.74, 0.68, 0.60) * (0.92 + 0.16 * fbm(vUnit * 9.0)), heart);
+    ground *= 0.84 + 0.32 * fbm(vUnit * 38.0);`,
 } as const;
 
 export const paintMoon = (material: MeshStandardMaterial, kind: keyof typeof MOON_SURFACE, clock: Clock): void => {

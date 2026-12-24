@@ -1,4 +1,5 @@
 import { CanvasTexture, DoubleSide, LinearMipmapLinearFilter, RepeatWrapping, ShaderMaterial, SRGBColorSpace, type Texture, Vector2, Vector3, Vector4 } from "three";
+import { isEid } from "../shared/dates";
 import { EYE_SIZE, MOUTH_AT } from "./ade-body";
 import { lightOf, type Uniforms } from "./room-light";
 
@@ -161,15 +162,19 @@ export const createAdeLook = (light: Uniforms, face: Face, cloths: { adire: Text
     float worn = fbm(vRest * 1.1) - 0.44;`;
   const CLOTH_LIT = /* glsl */ `
     gl_FragColor = vec4(lightOn(vPlace, n, facing, view, colour, vec3(0.16), 0.8, 0.35, 0.8, max(vTint.a, 0.5)), 1.0);`;
+  // New clothes for Eid: white and gold for him, green and gold for her.
+  const EID = isEid();
   const shirt = stuff("bones", { uMap: { value: cloths.adire } }, /* glsl */ `${WEAVE("13.0")}
-    vec3 colour = texture2D(uMap, vUv * 0.165 + vec2(0.5, 0.06)).rgb * (1.0 + 0.5 * worn) * (1.0 + 0.16 * weave);
+    vec3 colour = texture2D(uMap, vUv * 0.165 + vec2(0.5, 0.06)).rgb;
+    ${EID ? "colour = mix(vec3(0.60, 0.57, 0.50), vec3(0.58, 0.36, 0.09), 0.75 * smoothstep(0.10, 0.50, colour.r));" : ""}
+    colour *= (1.0 + 0.5 * worn) * (1.0 + 0.16 * weave);
     n = bump(vPlace, n, weave * 0.018 + worn * 0.10);
     ${CLOTH_LIT}`, "uniform sampler2D uMap;");
   const trousers = stuff("bones", {}, /* glsl */ `
     vec3 yarn = vRest * vec3(16.0, 5.0, 16.0);
     float weave = (noise3(yarn) + noise3(vRest * vec3(5.0, 19.0, 5.0)) - 1.0) * clamp(1.4 - 1.6 * length(fwidth(yarn)), 0.0, 1.0);
     float worn = fbm(vRest * 1.1) - 0.44;
-    vec3 colour = vec3(0.115, 0.145, 0.235) * (1.0 + 0.8 * worn) * (1.0 + 0.45 * weave);
+    vec3 colour = ${EID ? "vec3(0.36, 0.335, 0.29)" : "vec3(0.115, 0.145, 0.235)"} * (1.0 + 0.8 * worn) * (1.0 + 0.45 * weave);
     // A stitched hem.
     float hem = abs(vRest.y + 2.05);
     colour *= 1.0 + 0.9 * smoothstep(0.05, 0.02, hem) * step(0.35, fract(atan(vRest.z - 4.8, abs(vRest.x) - 2.0) * 7.0));
@@ -178,14 +183,14 @@ export const createAdeLook = (light: Uniforms, face: Face, cloths: { adire: Text
   // His sister's: a wax print, and a soft plain hijab with a thread of gold along its edge.
   const gown = stuff("bones", { uMap: { value: cloths.adire } }, /* glsl */ `${WEAVE("8.0")}
     float drawn = smoothstep(0.05, 0.55, texture2D(uMap, vUv * 0.115 + vec2(0.13, 0.31)).r);
-    vec3 colour = mix(vec3(0.150, 0.020, 0.075), vec3(0.62, 0.36, 0.13), drawn) * (1.0 + 0.5 * worn) * (1.0 + 0.12 * weave);
+    vec3 colour = mix(${EID ? "vec3(0.012, 0.165, 0.085)" : "vec3(0.150, 0.020, 0.075)"}, vec3(0.62, 0.36, 0.13), drawn) * (1.0 + 0.5 * worn) * (1.0 + 0.12 * weave);
     n = bump(vPlace, n, weave * 0.014 + worn * 0.10);
     ${CLOTH_LIT}`, "uniform sampler2D uMap;");
   const veil = stuff("bones", {}, /* glsl */ `
     vec3 yarn = vRest * vec3(16.0, 5.0, 16.0);
     float weave = (noise3(yarn) + noise3(vRest * vec3(5.0, 19.0, 5.0)) - 1.0) * clamp(1.4 - 1.6 * length(fwidth(yarn)), 0.0, 1.0);
     float worn = fbm(vRest * 1.1) - 0.44;
-    vec3 colour = vec3(0.46, 0.155, 0.165) * (1.0 + 0.45 * worn) * (1.0 + 0.22 * weave);
+    vec3 colour = ${EID ? "vec3(0.60, 0.50, 0.33)" : "vec3(0.46, 0.155, 0.165)"} * (1.0 + 0.45 * worn) * (1.0 + 0.22 * weave);
     n = bump(vPlace, n, weave * 0.010 + worn * 0.16);
     gl_FragColor = vec4(lightOn(vPlace, n, facing, view, colour, vec3(0.24, 0.16, 0.16), 0.72, 0.45, 0.9, max(vTint.a, 0.5)), 1.0);`);
   const cap = stuff("none", { uMap: { value: cloths.kufi } }, /* glsl */ `

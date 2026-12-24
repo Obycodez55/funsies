@@ -16,11 +16,12 @@ import { createIslandEngine } from "../core/island-sound";
 import type { Voice } from "../core/audio";
 import type { AppContext, SceneModule, Touchable } from "../shared/types";
 import { createDayDial } from "../ui/day-dial";
-import { blink, createRig, HOME_FOCUS, LIGHT_AT, screenUniforms, SEA_Y } from "./fall-path";
+import { beatIn, blink, createRig, HOME_FOCUS, LIGHT_AT, ROUND, screenUniforms, SEA_Y } from "./fall-path";
 import { createAround, floorAt } from "./island-around";
 import { createBirds, type Birds } from "./island-birds";
 import { plantIsland } from "./island-green";
 import { realHour } from "../shared/clock";
+import { harmattan } from "../shared/dates";
 import { bowNow, rainNow, turnWeather } from "../shared/weather";
 import { createRain } from "./island-rain";
 import { ARRIVE_AT, CLOUD_HOUR, createHours } from "./island-hours";
@@ -28,6 +29,7 @@ import { createMooring, HALF_LONG } from "./island-canoe";
 import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_FRONT, HOUSE_TURN, KIND, land, LANTERN_AT } from "./island-land";
 import { createCoconutCrab, createRoofGoat, createShutters } from "./island-secrets";
 import { createFidgets } from "./fidgets";
+import { createFireworks } from "./island-fireworks";
 import { createFireflies, createGulls } from "./island-life";
 import { createLure } from "./island-lure";
 import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
@@ -38,6 +40,7 @@ import { createCrabs, createDolphins, createFalls, createFire, createLantern, cr
 import { BASKET_AT, BOARD_AT, createModels, type Models } from "./island-models";
 import { createPhotos } from "./island-photos";
 import { createPicker, type Hit, type Pickable, type Place } from "./island-touch";
+import { isDeep, prayerAt } from "./prayers";
 import { NOISE_MAP } from "./space-look";
 
 /** An island off Lagos at whatever hour you like: a bay, a hill, one lit window, and the sea right up to the glass. */
@@ -60,6 +63,10 @@ const MIRROR_SHRINK = 2;
  * this time. Once you move further than this from where they were drawn, by the island's own measure, they'd trail behind.
  */
 const MIRROR_KEEPS = { seconds: 0.06, eye: 0.1 };
+
+/** He drums for two rounds of his rhythm out of every so many. */
+const DRUMS_EVERY = 9;
+const PITCHES = [0.6, 0.6, 0.15, 0.95];
 
 /** After a tap on the window: the light dips, then someone comes to look. */
 const DIP_SECONDS = 1.7;
@@ -204,7 +211,7 @@ export const createIslandWorld = (): IslandWorld => {
   let life: {
     goat: ReturnType<typeof createRoofGoat>; wearer: ReturnType<typeof createCoconutCrab>; shutters: ReturnType<typeof createShutters>; washing: Washing;
     birds: Birds; palms: ReturnType<typeof createPalms>; crabs: ReturnType<typeof createCrabs>; dolphins: ReturnType<typeof createDolphins>;
-    fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; falls: ReturnType<typeof createFalls>; spray: Spray;
+    fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; works: ReturnType<typeof createFireworks>; falls: ReturnType<typeof createFalls>; spray: Spray;
   } | null = null;
   let models: Models | null = null;
   let rain: ReturnType<typeof createRain> | null = null;
@@ -491,6 +498,15 @@ export const createIslandWorld = (): IslandWorld => {
       stir.add({ x0: x, z0: z, x1: x, z1: z, reach: 1.0, push, light: push * 0.7 });
     }
   };
+  /** Someone in there is drumming, in time with the light. Never at prayer, nor while they sleep. */
+  const drum = (dt: number, raining: number): void => {
+    if (way < 1 || sunk > 0 || dt <= 0 || raining > 0.4) return;
+    const round = Math.floor(clock.value / ROUND) % DRUMS_EVERY;
+    if (round !== 1 && round !== 2) return;
+    const beat = beatIn(clock.value, dt);
+    if (beat < 0 || prayerAt(hour) !== null || isDeep(hour)) return;
+    calls?.playing?.drum(sideOf(LIGHT_AT.x, LIGHT_AT.z), 0.55 * Math.min(loudAt(LIGHT_AT), 1.2), PITCHES[beat]!);
+  };
   /** The light behind the curtain, and who comes to see. */
   const answer = (dt: number): void => {
     dipped += dt;
@@ -648,14 +664,15 @@ export const createIslandWorld = (): IslandWorld => {
     const fire = createFire(air, spray);
     const lamp = createLantern(lantern);
     const star = createStar(air);
+    const works = createFireworks(air, (loud) => way === 1 && calls?.playing?.boom(sideOf(1000, -3900), loud));
     const falls = createFalls(air, spray);
     for (const herd of [...birds.herds, palms.herd, crabs.herd, dolphins.herd]) {
       add(herd, solid);
       planted.push(herd);
     }
-    for (const mesh of [fire.flames, star.mesh, ...falls.meshes]) add(mesh, rig.world);
+    for (const mesh of [fire.flames, star.mesh, works.mesh, ...falls.meshes]) add(mesh, rig.world);
     pickable.push(goat, wearer, birds, palms, crabs, fire, lamp, falls, whenNear(models.basket, BASKET_AT), whenNear(models.board, BOARD_AT), washing, shutters);
-    life = { goat, wearer, shutters, washing, birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
+    life = { goat, wearer, shutters, washing, birds, palms, crabs, dolphins, fire, lamp, star, works, falls, spray };
     await breathe();
 
     pane = new Mesh(new PlaneGeometry(PANE.width, PANE.height), createPane({ ...shared, uDip: dip, uSomeone: someone }));
@@ -845,7 +862,7 @@ export const createIslandWorld = (): IslandWorld => {
       const dusk = CLOUD_HOUR + 24 * Math.round((hour - CLOUD_HOUR) / 24);
       // The clouds you come down through are painted for clear weather.
       const raining = rainNow() * smooth(0.60, 0.92, way);
-      hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)), raining, bowNow() * smooth(0.60, 0.92, way));
+      hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)), raining, bowNow() * smooth(0.60, 0.92, way), harmattan() * smooth(0.60, 0.92, way));
       dial.set(wanted);
       dial.show(way === 1 && (rig.root.visible || beneath));
       flare.value = smooth(0.52, 0.60, way) * (1 - smooth(0.72, 0.90, way));
@@ -883,8 +900,10 @@ export const createIslandWorld = (): IslandWorld => {
         life.washing.update(dt, raining, way === 1);
         watchGoat(dt);
         life.star.update(dt, way === 1 ? hours.star.value : 0, forward);
+        life.works.update(dt, way === 1 ? hours.star.value : 0, forward);
         life.falls.update(dt, fallsNear);
       }
+      drum(dt, raining);
       fidgets.update(dt, way === 1 && !active && !held && near === 0 && sunk === 0);
       wake(dt);
       stir?.update(dt, ctx.renderer);

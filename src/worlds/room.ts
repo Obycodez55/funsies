@@ -5,16 +5,19 @@ import type { Voice } from "../core/audio";
 import { type Calls, createCalls } from "../core/calls";
 import { IS_TOUCH } from "../shared/device";
 import { find as found, hasFound, type Secret } from "../shared/finds";
+import { jupiter, moveJupiter } from "../shared/jupiter";
 import { clamp, lerp, smooth } from "../shared/math";
 import type { AppContext, Command, FrameState, SceneModule, Skill, ViewportSize } from "../shared/types";
 import { type Ade, createAde, type Part } from "./ade";
 import { createFace, paintAdire } from "./ade-look";
+import { BEATS } from "./fall-path";
 import { createFidgets } from "./fidgets";
 import { createGestures } from "./gestures";
 import { createLife, HIDES_SECONDS, type Life } from "./ade-life";
 import { ROOM_GUIDE } from "./guides";
 import { createHandCursors } from "./hand-cursors";
 import { realHour } from "../shared/clock";
+import { harmattan } from "../shared/dates";
 import { rainNow } from "../shared/weather";
 import { createHours } from "./island-hours";
 import { createRoomLight } from "./room-light";
@@ -29,7 +32,7 @@ import { drawIn, spots } from "./room-spots";
 import { awayFrom, chooseVisit, leaveOff as remember, SOON_SECONDS, type Visit } from "./room-visits";
 import { createCurtain, createSister, type Sister } from "./sister";
 import { createThingsToHold, type Thing, type Things } from "./room-things";
-import { BACK_WINDOW, buildLantern, DOOR, buildRoom, createFlame, createOutside, createPuppets, createStock, createThings, FLAME, FLOOR, oddSandal, ROOM, SEAT, spot } from "./room-set";
+import { addKite, BACK_WINDOW, buildLantern, DOOR, buildRoom, createFlame, createOutside, createPuppets, createStock, createThings, FLAME, FLOOR, KITE_AT, oddSandal, ROOM, SEAT, spot } from "./room-set";
 
 /** The most of a frame spent on what they did while you were out. */
 const CATCH_UP_MS = 6;
@@ -77,6 +80,10 @@ export const createRoom = (): RoomWorld => {
   let extras: Extras | null = null;
   /** From a long way off. */
   let stray: Mesh | null = null;
+  /** On the wall, until it has somewhere better to be. */
+  let kite: Mesh | null = null;
+  /** How long you have been in here with what he lost. */
+  let bringing = 0;
   let rescued: ReturnType<typeof createRoomWashing> | null = null;
   let calls: Voice<Calls> | null = null;
   let wall: SecretsWall | null = null;
@@ -120,7 +127,7 @@ export const createRoom = (): RoomWorld => {
   const zoom = { now: 1, want: 1, x: 0, y: 0.25, from: 1 };
   /** Looking round by dragging, for anyone without a camera. */
   const peek = { x: 0, y: 0, tx: 0, ty: 0 };
-  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | "bulb" | "goat" | "sheet" | Thing;
+  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | "bulb" | "goat" | "sheet" | "gap" | Thing;
   type Grip = { what: What | "room"; moved: number; since: number; up: number; took: boolean };
   let grip: Grip | null = null;
   let over: What | null = null;
@@ -217,7 +224,7 @@ export const createRoom = (): RoomWorld => {
   const setLight = (): void => {
     if (!light) return;
     const u = light.uniforms;
-    hours.set(hour);
+    hours.set(hour, 0, 0, harmattan());
     const { uKey, uUp, uBand, uMid, uMoon, uKeyDir } = hours.uniforms;
     const day = hours.day;
     // By night the lantern; by day the sun, from whichever side it has got to.
@@ -349,6 +356,11 @@ export const createRoom = (): RoomWorld => {
     stray = new Mesh(odd.finish(), things);
     geometries.push(stray.geometry);
     extras.solid.add(stray);
+    const sail = createStock();
+    addKite(sail, KITE_AT);
+    kite = new Mesh(sail.finish(), things);
+    geometries.push(kite.geometry);
+    extras.solid.add(kite);
     extras.addTo(solid, still);
     geometries.push(extras);
     const held = createSheet(things);
@@ -391,6 +403,8 @@ export const createRoom = (): RoomWorld => {
         hintAt(left);
         return wall!.at(left).clone();
       },
+      gap: () => ({ at: extras!.gapAt(), filled: jupiter() === "hung" }),
+      twirl: () => extras?.touch("mobile"),
     }, playing);
     // His cap spends the night beside his pillow.
     for (const part of ade.cap.children as Mesh[]) {
@@ -471,6 +485,8 @@ export const createRoom = (): RoomWorld => {
   const arrive = (): void => {
     wall?.refresh();
     if (stray) stray.visible = hasFound("sandal");
+    if (kite) kite.visible = jupiter() !== "hung";
+    bringing = 0;
     const dripping = rescued?.refresh() ?? false;
     if (dripping) extras?.clearLine();
     if (!life || !sister || resume()) return;
@@ -535,6 +551,15 @@ export const createRoom = (): RoomWorld => {
       hour, asleep: asleepNow, under: sister?.under ?? 0, lamp: lit.value, lampAt, sunny, dark, bulb: power.bright, rain: shower.now,
       dot: (size.dpr * size.height) / 900,
     });
+  };
+
+  /** You have it with you: up it goes, once you are in and he is free to see it. */
+  const giveBack = (dt: number): void => {
+    if (jupiter() !== "yours" || !life || behind > 0 || coming < 1) return;
+    bringing += dt;
+    if (bringing < 1.8 || life.still || !life.rejoice()) return;
+    extras!.hang(at3(0, -0.7, -3));
+    moveJupiter("hung");
   };
 
   const blobs = (): void => {
@@ -621,6 +646,8 @@ export const createRoom = (): RoomWorld => {
       if (visit?.outage && power.on) trip();
     } else if (what === "peekaboo") playing()?.say("giggle", 0.5);
     else if (what === "dizzy") playing()?.say("flutter", 0.7);
+    else if (what === "jupiter") BEATS.forEach((beat, i) => playing()?.beat(beat, i % 2 ? 0.7 : 0.25, i % 2 ? 0.6 : 0.2, 0.55));
+    else if (what === "pluto") playing()?.say("huff", 0.6);
     else if (what === "shutters") {
       playing()?.say("clack", 0.7);
       playing()?.say("creak", 0.5);
@@ -630,12 +657,16 @@ export const createRoom = (): RoomWorld => {
   /** What a tap does. */
   const touch = (what: What, at: Vector3): void => {
     life?.company(what === "ear");
-    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "bulb", "door", "goat", "sheet"].includes(what)) sister.slighted();
+    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "bulb", "door", "goat", "sheet", "gap"].includes(what)) sister.slighted();
     if (what === "bulb") return void (life?.join() || trip());
     // Poking someone who is cheering is cheering.
-    if (!isToy(what) && !["lantern", "door", "goat", "sheet", "jar", "mobile", "gecko"].includes(what) && life?.join()) return;
+    if (!isToy(what) && !["lantern", "door", "goat", "sheet", "jar", "mobile", "gecko", "gap"].includes(what) && life?.join()) return;
     if (isToy(what)) return void life?.take(what);
     if (what === "door") return life?.call();
+    if (what === "gap") {
+      extras?.touch("mobile");
+      return life?.missing();
+    }
     // Not a horn or a bleat to be heard while he prays, or sleeps.
     if (what === "sheet") return void (sheet && !life?.still && hintAt(sheet));
     if (what === "goat") {
@@ -955,6 +986,7 @@ export const createRoom = (): RoomWorld => {
       setLight();
       if (behind > 0) catchUp();
       live(step);
+      giveBack(step);
       blobs();
       // With no graphics card, the shadows follow a little behind.
       if (!ctx.software || shadowIn-- <= 0) {

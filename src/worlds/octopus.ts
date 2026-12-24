@@ -12,6 +12,8 @@ const ARMS = 8;
 /** Points along each arm. The curve between them is worked out on the graphics card. */
 const POINTS = 14;
 const ARM_THICK = 0.45 * SIZE;
+/** The arm it keeps its treasure in. */
+const KEEPER = 6;
 /** As far as an arm will stretch. */
 const REACH = 9.5;
 /** How much nearer than usual you have to come before it looks up, and before it is sure of you. */
@@ -399,6 +401,8 @@ export const createOctopus = (shared: Uniforms) => {
   const reaching = Array.from({ length: ARMS }, () => 0);
   /** Kept for the arm that is letting go. */
   const aims = Array.from({ length: ARMS }, () => new Vector3());
+  /** What it has an arm round, how big that is, and how firmly it holds it. */
+  const treasure = { at: new Vector3(), r: 1, held: 0 };
   const legs = Array.from({ length: ARMS }, (_, i) => ({
     long: 3.0 + 0.9 * Math.abs(Math.sin(i * 2.7 + 1)), curl: (i % 2 ? 1 : -1) * (1.3 + 0.9 * Math.abs(Math.sin(i * 5.1))), sway: i * 1.9,
   }));
@@ -469,6 +473,22 @@ export const createOctopus = (shared: Uniforms) => {
           }
           a.lerp(b, k);
           flat = k * smooth(0.25, 0.7, s);
+        } else if (i === KEEPER && treasure.held > 0) {
+          const near = 0.42;
+          // On to its far side, then round and round under it, so you can see what it has.
+          const t = Math.max(s - near, 0) / (1 - near);
+          const round_ = 2.4 - t * 5.6;
+          const [up, off] = [treasure.r * (-0.34 - 0.5 * t), treasure.r * 1.02 + thick * 0.6];
+          const level = Math.sqrt(Math.max(1 - (up / off) ** 2, 0)) * off;
+          b.copy(treasure.at).add(d.set(Math.sin(round_) * level, up, Math.cos(round_) * level));
+          if (s < near) {
+            const u = s / near;
+            c.copy(root3).addScaledVector(out3, 1.1);
+            c.y += 0.5;
+            const v = 1 - u;
+            b.multiplyScalar(u * u).addScaledVector(c, 2 * u * v).addScaledVector(root3, v * v);
+          }
+          a.lerp(b, treasure.held);
         }
         arms[i * POINTS + j]!.set(a.x, a.y, a.z, flat);
       }
@@ -525,6 +545,10 @@ export const createOctopus = (shared: Uniforms) => {
       blinkIn = 1.1;
       return true;
     },
+    /** Flat behind its rock. */
+    get afraid(): number {
+      return fear;
+    },
     /** Pleased with itself. */
     delight(): void {
       joy = 1;
@@ -565,9 +589,14 @@ export const createOctopus = (shared: Uniforms) => {
      * near it, on the glass. `face`: the point of the glass in front of you. `carry`:
      * where it is taking something it has hold of.
      */
-    update(dt: number, { eye, distance, closer, finger, face, front, night, carry }: { carry: Vector3 | null; eye: Vector3; distance: number; closer: number; finger: Vector3 | null; face: Vector3; front: Vector3; night: number }): void {
+    update(dt: number, { eye, distance, closer, finger, face, front, night, carry, keeps }: { keeps: { at: Vector3; r: number } | null; carry: Vector3 | null; eye: Vector3; distance: number; closer: number; finger: Vector3 | null; face: Vector3; front: Vector3; night: number }): void {
       time += dt;
       busy = Math.max(busy - dt, 0);
+      if (keeps) {
+        treasure.at.copy(keeps.at);
+        treasure.r = keeps.r;
+      }
+      treasure.held = clamp(treasure.held + (keeps ? dt / 0.2 : -dt / 0.9), 0, 1);
       if (usual === 0) usual = last = distance;
       const rate = dt > 0 ? (last - distance) / dt / usual : 0;
       last = distance;

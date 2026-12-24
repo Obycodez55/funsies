@@ -89,6 +89,26 @@ export const createCalls = (context: AudioContext) => {
       }
     },
     /** From somewhere very deep, and in no hurry. */
+    /** Someone small who would rather be left alone. */
+    sigh(side = 0, loud = 1): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const long = 1.15;
+      const to = strip(side, loud * 0.5, long);
+      const shape = context.createGain();
+      shape.gain.setValueAtTime(0, now);
+      shape.gain.linearRampToValueAtTime(0.5, now + 0.12);
+      shape.gain.linearRampToValueAtTime(0, now + long);
+      shape.connect(to);
+      const voice = context.createOscillator();
+      voice.type = "triangle";
+      voice.frequency.setValueAtTime(610, now);
+      voice.frequency.linearRampToValueAtTime(690, now + 0.14);
+      voice.frequency.exponentialRampToValueAtTime(290, now + long);
+      voice.connect(shape);
+      voice.start(now);
+      voice.stop(now + long);
+    },
     burp(side = 0, loud = 1): void {
       if (gone) return;
       const now = context.currentTime + 0.01;
@@ -147,6 +167,51 @@ export const createCalls = (context: AudioContext) => {
       note.connect(shape);
       note.start(now);
       note.stop(now + 0.35);
+    },
+    /** One stroke on a talking drum, from inside a house. `high` is 0 to 1. */
+    drum(side = 0, loud = 1, high = 0.5): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const soft = context.createBiquadFilter();
+      soft.type = "lowpass";
+      soft.frequency.value = 620;
+      soft.connect(strip(side, loud, 0.6));
+      const pitch = 105 * 2.2 ** high;
+      for (const [times, part] of [[1, 0.8], [1.59, 0.3], [2.14, 0.16]] as const) {
+        const skin = context.createOscillator();
+        skin.frequency.setValueAtTime(pitch * times * 1.2, now);
+        skin.frequency.exponentialRampToValueAtTime(pitch * times, now + 0.03);
+        skin.frequency.linearRampToValueAtTime(pitch * times * 0.86, now + 0.4);
+        const shape = context.createGain();
+        shape.gain.setValueAtTime(0, now);
+        shape.gain.linearRampToValueAtTime(part, now + 0.005);
+        shape.gain.setTargetAtTime(0, now + 0.01, 0.1);
+        shape.connect(soft);
+        skin.connect(shape);
+        skin.start(now);
+        skin.stop(now + 0.55);
+      }
+    },
+    /** Fireworks, a long way over the water. */
+    boom(side = 0, loud = 1): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const long = 1.4;
+      const hiss = context.createBuffer(1, Math.ceil(context.sampleRate * long), context.sampleRate);
+      const data = hiss.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const source = context.createBufferSource();
+      source.buffer = hiss;
+      const low = context.createBiquadFilter();
+      low.type = "lowpass";
+      low.frequency.setValueAtTime(420, now);
+      low.frequency.exponentialRampToValueAtTime(90, now + long);
+      const shape = context.createGain();
+      shape.gain.setValueAtTime(0, now);
+      shape.gain.linearRampToValueAtTime(1, now + 0.02);
+      shape.gain.setTargetAtTime(0, now + 0.05, 0.26);
+      source.connect(low).connect(shape).connect(strip(side, loud, long));
+      source.start(now);
     },
     dispose(): void {
       gone = true;

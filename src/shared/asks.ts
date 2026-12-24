@@ -20,6 +20,7 @@ export const ASKS = {
   goat: "anything about a goat, or who ate or tore the drawing",
   danfo: "anything about a danfo, a bus, a horn or driving",
   nepa: "cheer, hooray, the light or electricity is back, up NEPA, or ask when it will be back",
+  missing: "ask what is missing or lost, about the planets he made, the empty string, Jupiter, or what is in the sea",
   secret: "ask what to do now, what else there is to see or find, where the secrets are, or about the drawings on the wall",
 } as const;
 export type Ask = keyof typeof ASKS;

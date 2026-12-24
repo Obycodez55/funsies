@@ -53,6 +53,8 @@ import { createFidgets } from "./fidgets";
 import { createGoat, plainly } from "./goat";
 import { createSpaceSandal } from "./space-sandal";
 import { createSpaceDanfo, DANFO_Z } from "./space-danfo";
+import { createSpaceKite } from "./space-kite";
+import { createPluto } from "./space-pluto";
 
 /**
  * Space as a shallow box behind the screen, in real centimetres with the glass
@@ -209,7 +211,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     return [x * k, y * k, z];
   };
   const mercury = addPlanet("2k_mercury.jpg", 2, onMap(-23, 26, -70), { haze: 0x000000, hazeAmount: 0, grain: 0.6 }, 0.1, 7);
-  const addMoon = (kind: "ice" | "sulphur" | "frost", at: [number, number, number], radius = 2.2) => {
+  const addMoon = (kind: "ice" | "sulphur" | "frost" | "heart", at: [number, number, number], radius = 2.2) => {
     const moon = new Mesh(...own(sphere, new MeshStandardMaterial({ roughness: kind === "sulphur" ? 1 : 0.62 })));
     paintMoon(moon.material, kind, clock);
     moon.scale.setScalar(radius);
@@ -220,6 +222,10 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   };
   const io = addMoon("sulphur", onMap(-41, 4, -72));
   const europa = addMoon("ice", onMap(-44, -15, -76));
+  // The one they stopped counting, as far from everybody as it can get.
+  const pluto = addMoon("heart", onMap(-61, -31, -84), 0.4);
+  spinning.pop(); // it turns when it feels like it
+  const mood = createPluto(pluto);
   // Saturn's own snowball, close to the glass.
   const enceladus = addMoon("frost", [5.6, -2.6, -3], 0.9);
   enceladus.material.bumpMap = moon.material.bumpMap;
@@ -457,6 +463,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const sunStop = { ...stop(star.surface, -42, 24, 6), awayScale: 13 };
   const earthStop = stop(earth, 17, 7, 5);
   const holeStop = stop(blackHole, 54, 6, 14, -34);
+  const plutoStop = { ...stop(pluto, -61, -31, 1.5), awayScale: 0.5 };
   const stops = [
     saturnStop,
     stop(jupiter, -19, 8, 6.4, -32),
@@ -473,6 +480,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     stop(comet, 34, 24, 1.8),
     holeStop,
     stop(galaxy, 30, -31, 15, -40),
+    plutoStop,
   ];
   const travel = createTravel(stops, heroAt);
   let arrangedX = heroAt.x;
@@ -534,6 +542,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   foreground.add(danfo.root);
   const sandal = createSpaceSandal(halfViewAt(-13).w);
   group.add(sandal.root);
+  const kite = createSpaceKite();
+  saturnSystem.add(kite.root);
   // On the Moon's far side, with just its horns over the edge until the Moon comes round to you.
   moveMoon(0);
   const goat = createGoat(plainly, () => new MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
@@ -580,6 +590,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     // Going down, the belt must not climb over what you came to see, and it
     // makes room for a planet that has grown past it.
     const dropY = Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4;
+    kite.update(dt);
     danfo.update(dt, movedX, dropY);
     return belt.update(dt, {
       camera,
@@ -690,7 +701,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
 
   const grabbables: Array<Grabbable & { home?: Vector3 }> = [
     { object: saturnSystem, loose: false, solid: saturn.scale.x, reach: 6, extra: ring },
-    ...[jupiter, earth, uranus, venus, mars, neptune, moon, enceladus, star.surface, mercury, io, europa].map((object) => ({
+    ...[jupiter, earth, uranus, venus, mars, neptune, moon, enceladus, star.surface, mercury, io, europa, pluto].map((object) => ({
       object, loose: false, solid: 1, reach: 1.15,
     })),
     { object: nucleus, loose: false, solid: 1.2, reach: 3.5 },
@@ -710,12 +721,20 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     fit(widthCm: number, heightCm: number): void {
       group.scale.setScalar(Math.max(widthCm, heightCm * 0.6) / DESIGN_WIDTH_CM);
     },
+    kite,
+    pluto,
+    pokePluto: mood.poke,
+    /** True when it has just turned its back on you. */
+    sulk: (dt: number, held: boolean): boolean => mood.update(dt, travel.nearness(plutoStop), held),
     /** Fly to whatever this is, if it is a place on the map. */
     visit(object: Object3D): boolean {
       const place = stops.find((s) => s.object === object || (object === nucleus && s.object === comet));
       if (place) travel.visit(place);
       else if (object === moon) travel.visit(earthStop);
       return place !== undefined || object === moon;
+    },
+    get atPluto(): boolean {
+      return travel.nearness(plutoStop) > 0.9;
     },
     /** The black hole is in the middle of the view. */
     get atHole(): boolean {
@@ -795,6 +814,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       nebula.dispose();
       danfo.dispose();
       sandal.dispose();
+      kite.dispose();
       goat.dispose();
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
     },
@@ -897,10 +917,16 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
         const run = (command: Command): void => {
           if (!scene || !grab || !ctx) return;
           if (command.type === "visit") {
+            if (scene.kite.at(command.x, command.y, ctx.camera)) {
+              scene.kite.loop();
+              calls?.playing?.pop(command.x);
+              return;
+            }
             const object = grab.at(command.x, command.y, ctx.camera);
             if (object === scene.danfo.object) hoot(command.x);
             else if (object === scene.sandal.object) calls?.playing?.pop(command.x);
             else if (object === scene.earth && scene.atEarth) goIn();
+            else if (object === scene.pluto && scene.atPluto) scene.pokePluto();
             else if (object === scene.blackHole && scene.atHole) {
               scene.feed();
               sound?.toss(0.7, 0);
@@ -925,6 +951,10 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
           find("moon-goat");
           scene.goat.bleat();
           calls?.playing?.bleat(0.3, 0.55);
+        }
+        if (scene && way === 0 && away === 0 && scene.sulk(dt, events.held === scene.pluto)) {
+          calls?.playing?.sigh(0, 0.6);
+          find("pluto");
         }
         if (scene && way === 0) {
           spun(scene.earth.quaternion.angleTo(earthWas), dt);

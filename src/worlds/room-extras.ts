@@ -1,9 +1,11 @@
 import { AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Matrix4, Mesh, PlaneGeometry, Points, type Scene, ShaderMaterial, SphereGeometry, TorusGeometry, TubeGeometry, Vector2, Vector3, CatmullRomCurve3, Vector4 } from "three";
 import { IS_TOUCH } from "../shared/device";
+import { jupiter } from "../shared/jupiter";
 import { clamp, lerp, smooth } from "../shared/math";
 import type { Ade } from "./ade";
 import { type Uniforms } from "./room-light";
-import { PRAYERS } from "./room-prayer";
+import { addJupiter } from "./jupiter";
+import { PRAYERS } from "./prayers";
 import { spots, stoolAt } from "./room-spots";
 import { egg } from "./sculpt";
 import { BACK_WINDOW, carved, createStock, FLOOR, KIND, ROOM, SEAT, BED_AT, DESK_AT, spot, type Stock, tube } from "./room-set";
@@ -60,11 +62,19 @@ const drawings = (): { shape: BufferGeometry; ends: number[] } => {
   return { shape: stock.finish(), ends };
 };
 
+/** You, as she sees you, with what you found. */
+export const YOU: ReadonlyArray<readonly [number, Array<[number, number]>]> = [
+  [0x6b3a20, ringOf(-0.45, 0.75, 0.42)], [0x1c1c22, ringOf(-0.6, 0.85, 0.05)], [0x1c1c22, ringOf(-0.3, 0.85, 0.05)], [0xc2375a, [[-0.66, 0.65], [-0.45, 0.5], [-0.24, 0.65]]],
+  [0x2f8f3f, [[-0.6, 0.3], [-0.85, -0.6], [-0.05, -0.6], [-0.3, 0.3]]], [0x6b3a20, [[-0.65, -0.62], [-0.7, -1.25]]], [0x6b3a20, [[-0.25, -0.62], [-0.2, -1.25]]],
+  [0x6b3a20, [[-0.35, 0.1], [0.05, 0.05], [0.35, 0.3]]], [0x6b3a20, [[-0.65, 0.1], [-1.05, 0.45]]],
+  [0xb5622e, ringOf(0.75, 0.55, 0.48)], [0xb5622e, [[0.35, 0.72], [0.75, 0.66], [1.15, 0.72]]], [0xe0a01e, [[0.29, 0.5], [0.75, 0.44], [1.21, 0.5]]], [0xb5622e, [[0.4, 0.28], [0.75, 0.22], [1.1, 0.28]]], [0xc2375a, ringOf(0.92, 0.36, 0.08, 0.7)],
+  ...[[0.2, 1.3], [1.2, 1.25], [1.15, -0.6]].flatMap(([x, y]): Array<readonly [number, Array<[number, number]>]> => [[0xe0a01e, [[x! - 0.13, y!], [x! + 0.13, y!]]], [0xe0a01e, [[x!, y! - 0.13], [x!, y! + 0.13]]]]),
+];
 /** One of her drawings, to hold up. */
 export const createSheet = (things: ShaderMaterial) => {
   const stock = createStock();
   const ends: number[] = [0];
-  for (const strokes of DRAWN) {
+  for (const strokes of [...DRAWN, YOU]) {
     const sheet = new PlaneGeometry(3.0, 3.3, 6, 6);
     const at = sheet.getAttribute("position");
     for (let k = 0; k < at.count; k++) at.setZ(k, 0.07 * at.getX(k) * at.getX(k) - 0.05 * Math.max(-at.getY(k), 0));
@@ -81,13 +91,24 @@ export const createSheet = (things: ShaderMaterial) => {
   mesh.renderOrder = 1;
   mesh.visible = false;
   let which = Math.floor(Math.random() * DRAWN.length);
+  /** The next one is of you. */
+  let ofYou = false;
   return {
     mesh,
     /** A new one, straight off the table. */
     next(): void {
       which = (which + 1) % DRAWN.length;
-      shape.setDrawRange(ends[which]!, ends[which + 1]! - ends[which]!);
+      const one = ofYou ? DRAWN.length : which;
+      ofYou = false;
+      shape.setDrawRange(ends[one]!, ends[one + 1]! - ends[one]!);
       mesh.visible = true;
+    },
+    sitFor(): void {
+      ofYou = true;
+    },
+    /** Still waiting for her to get round to drawing you. */
+    get sitting(): boolean {
+      return ofYou;
     },
     hide(): void {
       mesh.visible = false;
@@ -300,6 +321,25 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
     one.position.set(x, 0, z);
     balls.push({ at: new Vector3(0, -down - r * 0.9, 0), r: Math.max(r, i === 1 ? 1.6 : 0.8), mesh: one });
   });
+  // One string has nothing on it.
+  const DOWN = 5.5;
+  const JUPITER = 1.2;
+  stock = createStock();
+  const [gx, gz] = [-1.97, -3.01];
+  stock.add(new CylinderGeometry(0.022, 0.022, DOWN, 4), spot(0, -DOWN / 2, 0), 0xb9b0a0, KIND.cloth);
+  stock.add(new TorusGeometry(0.34, 0.06, 8, 28), spot(0, -DOWN - 0.32, 0), 0xc9983f, KIND.brass);
+  const gap = mesh(stock.finish(), things, mobile);
+  stock = createStock();
+  stock.add(new CylinderGeometry(0.08, 0.08, 3.6, 7), spot(gx / 2, 0.1, gz / 2, 0, 2.15, Math.PI / 2), 0x7a5232, KIND.wood);
+  arms.add(mesh(stock.finish(), things, mobile));
+  stock = createStock();
+  addJupiter(stock, JUPITER);
+  const missing = mesh(stock.finish(), things, mobile);
+  gap.add(missing);
+  const home = new Vector3(0, -DOWN - 0.62 - JUPITER, 0);
+  balls.push({ at: home, r: 1.6, mesh: gap });
+  /** On its way up to its string: from where, and how far along it is. */
+  const rising = { from: new Vector3(), k: 1 };
   const spin = { a: 0.4, v: 0.1 };
 
   // ─── A jar of the sea ──────────────────────────────────────────────────────
@@ -587,7 +627,14 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       mobile.scale.setScalar(on ? 0.8 : 1.45);
       lizardAt.x = lizardAt.tx = clamp(lizardAt.x, -half + 2, half - 2);
     },
-    find(eye: Vector3, way: Vector3): { what: "jar" | "mobile" | "gecko" | "bulb"; at: Vector3; far: number } | null {
+    /** Where the missing one goes. */
+    gapAt: (): Vector3 => gap.localToWorld(home.clone()),
+    /** Up it goes, from where you are holding it. */
+    hang(from: Vector3): void {
+      rising.from.copy(from);
+      rising.k = 0;
+    },
+    find(eye: Vector3, way: Vector3): { what: "jar" | "mobile" | "gap" | "gecko" | "bulb"; at: Vector3; far: number } | null {
       const near = (p: Vector3, r: number): number => {
         const t = b.copy(p).sub(eye).dot(way);
         return b.addScaledVector(way, -t).length() < r ? t : Infinity;
@@ -598,7 +645,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       }
       for (const ball of balls) {
         const t = near(ball.mesh.localToWorld(a.copy(ball.at)), ball.r * 1.15);
-        if (t < Infinity) return { what: "mobile", at: a.clone(), far: t };
+        if (t < Infinity) return { what: ball.mesh === gap && jupiter() !== "hung" ? "gap" : "mobile", at: a.clone(), far: t };
       }
       if (bulb.visible) {
         const t = near(a.copy(BULB), 1.9);
@@ -658,12 +705,25 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       arms.rotation.y = spin.a;
       for (let i = 0; i < balls.length; i++) {
         const { mesh: one } = balls[i]!;
-        const [x, z] = ([[3.15, 0], [-3.15, 0], [0.94, -2.42], [-0.94, 2.42], [0, 0]] as const)[i]!;
+        const [x, z] = ([[3.15, 0], [-3.15, 0], [0.94, -2.42], [-0.94, 2.42], [0, 0], [gx, gz]] as const)[i]!;
         const [c, s] = [Math.cos(spin.a), Math.sin(spin.a)];
         one.position.set(x * c + z * s, 0, z * c - x * s);
         // They swing out as they go round.
         const out = clamp(spin.v * spin.v * 0.10, 0, 0.5);
         one.rotation.set(0.03 * Math.sin(time * 1.1 + i) + (one.position.z * out) / 3.2 * -1, spin.a * 0.6 + i, 0.03 * Math.cos(time * 0.9 + i * 2) + (one.position.x * out) / 3.2);
+      }
+      missing.visible = jupiter() === "hung";
+      if (rising.k < 1) {
+        rising.k = Math.min(rising.k + dt / 1.7, 1);
+        if (rising.k === 1) {
+          spin.v += 2.4;
+          say("clack", 0.8);
+        }
+      }
+      missing.position.copy(home);
+      if (rising.k < 1) {
+        gap.updateWorldMatrix(true, false);
+        missing.position.lerp(gap.worldToLocal(a.copy(rising.from)), 1 - smooth(0, 1, rising.k));
       }
       glow.value = 0.10 * now.dark;
 

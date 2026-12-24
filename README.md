@@ -83,13 +83,16 @@ Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it a
 - `src/core/echo.ts`, `src/core/voices.ts` — Ade says back what you say in your own voice made high and small, and now and then gets it wrong. Ajoke copies him, higher still. The voices are made in a worker, so nothing stops for them. The microphone is off until you tap his ear and stops when you leave; nothing is saved, and nothing is sent unless you let him understand you
 - `api/understand.ts`, `src/core/understand.ts`, `src/shared/asks.ts` — Ade does what you ask. If you agree, each thing you say goes through a small server function to Google's Gemini, which answers with one action from a fixed list. He copies you while he waits, and if no answer comes that is all he does. See "Letting Ade understand"
 - `src/shared/clock.ts`, `src/shared/weather.ts` — the time of day follows your own clock until you move it, and one weather is shared by the island and the room. `src/worlds/island-rain.ts` draws the rain. What the children were doing is remembered on your device, so you find them still at it
-- `src/worlds/room-prayer.ts` — when the five prayers are, and when it is late enough to be asleep
+- `src/worlds/prayers.ts`, `src/worlds/room-prayer.ts` — when the five prayers are, and how they are prayed
 - `src/core/room-sound.ts` — the room's sound, generated apart from two recordings (both CC0): [R30-24-Rain on Roof and Concrete](https://freesound.org/people/craigsmith/sounds/486270/) by craigsmith, filtered and looped, and [The Adhan - Muslim Call to Prayer](https://commons.wikimedia.org/wiki/File:The_Adhan_-_Muslim_Call_to_Prayer_-_Aaqib_Azeez.mp3) recited by Aaqib Azeez, filtered but not cut
 - `src/worlds/space-sights.ts` — stars, Io, Europa and Enceladus, the comet, black hole, galaxy and shooting stars
 - `src/core/space-sound.ts` — generated sound for space, driven by head movement; phones get a lighter version
 - `src/core/pointer.ts` — mouse, touch and keyboard, which take hold of things by the same rules as hands
 - `src/shared/finds.ts` — the little surprises hidden in each place, and which ones you have found. Ajoke draws each one on the wall of the room (`src/worlds/room-secrets.ts`); the ones still to be found are a sheet with a single hint on it. Try a visit with the goat in it with `?visit=draw%2Bgoat`
 - `src/worlds/goat.ts`, `src/worlds/space-danfo.ts`, `src/worlds/island-secrets.ts`, `src/worlds/thief.ts`, `src/worlds/fish-bus.ts`, `src/worlds/space-sandal.ts`, `src/shared/dizzy.ts` — the surprises themselves, with their sounds in `src/core/calls.ts`
+- `src/shared/jupiter.ts`, `src/worlds/jupiter.ts`, `src/worlds/sea-jupiter.ts`, `src/worlds/space-kite.ts` — one small story that runs through every place. How far it has got is remembered on your device: to start it again, remove `funsies:jupiter` from the site's local storage
+- `src/worlds/space-pluto.ts` — Pluto, a long way out
+- `src/shared/dates.ts`, `src/worlds/island-fireworks.ts` — a few days of the year look different. Try one with `?date=2027-01-01T00:05&hour=0.1`
 - `src/shared/washing.ts`, `src/worlds/island-washing.ts`, `src/worlds/room-washing.ts` — the washing line. What happens to each piece on the island is remembered, and the room shows it. Try it with `?rain=1`
 - `src/worlds/fidgets.ts` — once you have gone quiet, one thing at a time stirs by itself, so you see there is something to try before any tip says so
 - `src/ui/hints.ts`, `src/ui/controls.ts` — short tips that stop once you know them, and the corner buttons

@@ -9,7 +9,8 @@ import { askToUnderstand, stopAsking } from "../ui/voice-choice";
 import { type Act, type Ade, FLAP, type Part } from "./ade";
 import { BACK_WINDOW, ROOM, SEAT } from "./room-set";
 import type { Feet } from "./ade-feet";
-import { isDay, isDeep, prayerAt, QIBLA, type PrayerSteps, type Stool } from "./room-prayer";
+import { isDay, isDeep, prayerAt } from "./prayers";
+import { QIBLA, type PrayerSteps, type Stool } from "./room-prayer";
 import type { Bedding, Sheet } from "./room-extras";
 import type { Quran } from "./room-quran";
 import { spots } from "./room-spots";
@@ -26,6 +27,7 @@ const LOUD = 0.3;
 const HIS_SHOUT = 1.7;
 /** Give up listening after this long with nothing said. */
 const PATIENCE_SECONDS = 25;
+const OUT_TO_SEA = new Vector3(BACK_WINDOW.x, BACK_WINDOW.y, ROOM.back);
 /** Left alone this long, he finds something to do. */
 const BORED_SECONDS = 9;
 /** Something you asked for that takes longer than this ends the conversation. */
@@ -43,7 +45,7 @@ const TWELFTH = 0.145;
 const KIND: Record<Animal, number> = { bird: 1, octopus: 2, whale: 3, saturn: 4, hers: 5 };
 
 /** What Ade does with himself: what he is given, what he hears, and what he gets up to when you leave him be. */
-export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; nepa: () => void; secret: () => Vector3 | null }, voice: () => Playing | null) => {
+export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; nepa: () => void; secret: () => Vector3 | null; gap: () => { at: Vector3; filled: boolean }; twirl: () => void }, voice: () => Playing | null) => {
   const { feet, stool, prayer, quran, sister, bedding } = home;
   const later: Array<{ at: number; run: () => void }> = [];
   let time = 0;
@@ -219,6 +221,44 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     talk = { step: "listening", since: time };
     ade.start("listen");
   };
+  /** What he keeps looking at, where it might have got to, and who might have it. */
+  let miming = false;
+  const mime = (): void => {
+    miming = true;
+    const { at, filled } = home.gap();
+    glance = at;
+    ade.start("look", "R", filled ? 2.6 : 2);
+    if (filled) {
+      home.twirl();
+      return after(2.7, () => {
+        glance = null;
+        miming = false;
+        if (ade.act === "idle" || ade.act === "look") ade.start("proud");
+      });
+    }
+    after(2.1, () => {
+      glance = null;
+      if (ade.act !== "idle" && ade.act !== "look") return;
+      glance = OUT_TO_SEA;
+      ade.start("look", "L", 2.2);
+    });
+    after(4.4, () => {
+      glance = null;
+      miming = false;
+      if (ade.act !== "idle" && ade.act !== "look") return;
+      const talking = talk;
+      talk = null;
+      show("octopus");
+      if (talking) talk = { step: "doing", since: time };
+    });
+  };
+  /** She draws you, as soon as she has a moment. */
+  const portrait = (tries: number): void => {
+    if (!home.sheet.sitting) return;
+    if (!sister.here) sister.come();
+    else if (!sister.abed && !occupied()) sister.play("show");
+    if (tries > 0) after(2, () => portrait(tries - 1));
+  };
   /** What he does about each thing you can ask for. Prayer and the Qur'an are never among them. */
   const DEEDS: Record<Ask, () => void> = {
     drum: () => {
@@ -259,6 +299,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       home.honk();
     },
     nepa: () => home.nepa(),
+    missing: mime,
     secret: () => {
       glance = home.secret();
       if (!glance) return ade.start("proud");
@@ -586,6 +627,39 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
 
   return {
     take, show, call, stage,
+    /** You pointed at the string with nothing on it. */
+    missing(): void {
+      if (rite !== null || bed !== null || miming || disturbed()) return;
+      // He comes to it when he has finished what he is up to.
+      const start = (tries: number): void => {
+        if (!occupied() && !talk && !["sulk", "sleep", "wake"].includes(ade.act)) {
+          putDown();
+          return mime();
+        }
+        miming = tries > 0;
+        if (miming) after(1, () => start(tries - 1));
+      };
+      start(14);
+    },
+    /** You have brought it back. False if this isn't a good moment. */
+    rejoice(): boolean {
+      if (occupied() || talk || ["sulk", "sleep", "wake"].includes(ade.act)) return false;
+      putDown();
+      glance = home.gap().at;
+      ade.start("wow");
+      voice()?.say("gasp", 0.6);
+      after(1.7, () => {
+        ade.start("cheer", "R", 2.2);
+        sister.cheer();
+      });
+      after(4.1, () => {
+        glance = null;
+        if (ade.act === "idle" || ade.act === "cheer") ade.start("dance");
+      });
+      home.sheet.sitFor();
+      after(8, () => portrait(20));
+      return true;
+    },
     get abed(): boolean {
       return bed === "in";
     },
@@ -636,6 +710,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     find(how: "praying" | "reading" | "teaching" | "book" | "drum" | "idle" | "asleep" | "abed", hour: number, into = 3 + 9 * Math.random()): void {
       later.length = 0;
       glance = null;
+      miming = false;
       hush();
       putDown();
       ade.start("idle");

@@ -21,7 +21,7 @@ const HOUR = /* glsl */ `
   uniform float uStar, uLamp, uMoon, uRain, uBow;`;
 
 /** Lagos lies along the horizon to the right. */
-const CITY_TURN = 0.25;
+export const CITY_TURN = 0.25;
 const CITY = `const vec3 CITY = ${vec(new Vector3(Math.sin(CITY_TURN), 0, -Math.cos(CITY_TURN)))};`;
 
 const SKY = /* glsl */ `

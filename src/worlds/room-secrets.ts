@@ -2,7 +2,7 @@ import { type BufferGeometry, Group, Matrix4, Mesh, type Scene, Shape, ShapeGeom
 import { clamp, lerp, smooth } from "../shared/math";
 import { hasFound, type Secret } from "../shared/finds";
 import { createGoat, forRoom } from "./goat";
-import { line, ringOf } from "./room-extras";
+import { line, ringOf, YOU } from "./room-extras";
 import { BED_AT, CHEST_AT, createStock, FLOOR, KIND, ROOM, type Stock } from "./room-set";
 
 /** What Ajoke makes of the things you find, and who has been eating it. */
@@ -147,6 +147,25 @@ const SHEETS: ReadonlyArray<{ of: Secret; bitten?: boolean; hint: Stroke[]; done
       ...[-0.4, 0, 0.4].map((y): Stroke => [BLUE, [[-0.85, y], [-0.2, y]]]),
       [YELLOW, [[-0.02, 0.72], [0.27, 0.72]]], [YELLOW, [[-0.02, -0.82], [0.27, -0.82]]], [BLACK, ringOf(0.12, 0.1, 0.13)], [BLACK, [[0.0, 0.42], [0.24, 0.32]]],
       [RED, [[-1.2, 1.05], [-1.38, 1.3]]], [RED, [[-0.5, 1.05], [-0.5, 1.38]]], [RED, [[0.2, 1.05], [0.35, 1.32]]],
+    ],
+  },
+  {
+    of: "jupiter",
+    // Four strings, and one with nothing on it.
+    hint: [
+      [GREY, [[-1.15, 1.05], [0, 1.15], [1.15, 1.05]]],
+      ...([[-1.0, 0.35, 0.2, RED], [-0.35, 0.0, 0.26, YELLOW], [0.95, 0.3, 0.17, BLUE]] as const).flatMap(([x, y, r, tone]): Stroke[] => [[GREY, [[x, 1.08], [x, y + r]]], [tone, ringOf(x, y, r)]]),
+      [GREY, [[0.35, 1.1], [0.35, 0.2], [0.42, -0.05]]],
+    ],
+    done: [...YOU],
+  },
+  {
+    of: "pluto",
+    hint: [[BROWN, ringOf(0.75, -0.95, 0.17)], ...star(-0.9, 1.0), ...star(-0.2, 0.4), ...star(0.8, 1.1), ...star(-0.8, -0.5)],
+    done: [
+      [BROWN, ringOf(0, -0.1, 0.72)], [ORANGE, [[0, -0.55], [-0.36, -0.16], [-0.3, 0.1], [-0.12, 0.12], [0, -0.02], [0.12, 0.12], [0.3, 0.1], [0.36, -0.16], [0, -0.55]]],
+      [BLACK, [[-0.42, 0.42], [-0.16, 0.3]]], [BLACK, [[0.42, 0.42], [0.16, 0.3]]],
+      [BLUE, [[0.62, 0.55], [0.72, 0.36], [0.6, 0.32], [0.62, 0.55]]], ...star(-1.0, 1.15), ...star(1.05, 1.1), ...star(-1.05, -1.1), ...star(1.0, -1.0),
     ],
   },
   { of: "room-goat", bitten: true, hint: [], done: [...goaty(0.2, -0.4, 0.85), [BLACK, [[-0.55, 0.02], [-0.78, -0.02], [-0.8, -0.32], [-0.56, -0.3], [-0.55, 0.02]]]] },

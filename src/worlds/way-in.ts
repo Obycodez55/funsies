@@ -7,6 +7,7 @@ import type { AppContext, Command, FrameState, Skill, ViewportSize } from "../sh
 import { createCurtainGlass, DRAWN_AT } from "./curtain-glass";
 import type { Gestures } from "./gestures";
 import type { createIslandWorld } from "./island";
+import { harmattan } from "../shared/dates";
 import { createHours } from "./island-hours";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
@@ -210,7 +211,7 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
         if (showing !== lit) ctx.setLens(showing ? curtain.material : null);
         lit = showing;
         if (lit) {
-          hours.set(island.hour, rainNow());
+          hours.set(island.hour, rainNow(), 0, harmattan());
           const { uUp, uKey } = hours.uniforms;
           const { day } = hours;
           const lamp = room.alight * (1 - 0.8 * day);

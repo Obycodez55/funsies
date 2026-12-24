@@ -1,5 +1,5 @@
 import { FIRST_DAY, realHour } from "../shared/clock";
-import { isDeep, prayerAt, PRAYERS } from "./room-prayer";
+import { isDeep, prayerAt, PRAYERS } from "./prayers";
 import { hasFound } from "../shared/finds";
 import type { SisterStart } from "./sister";
 

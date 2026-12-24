@@ -648,7 +648,21 @@ export const createOutside = (hours: Uniforms): Mesh<PlaneGeometry, ShaderMateri
   return mesh;
 };
 
-/** What the rest of the room is used for: a chest of their things, his kite on the wall, her low table, and a game chalked on the boards. */
+/** His kite, facing you, tail and all. */
+export const addKite = (stock: Stock, place: Matrix4): void => {
+  const sail = new BufferGeometry();
+  sail.setAttribute("position", new BufferAttribute(new Float32Array([0, 4.6, 0, -3.3, 0.9, 0, 0, 0.9, 0.35, 3.3, 0.9, 0, 0, -4.8, 0]), 3));
+  sail.setAttribute("uv", new BufferAttribute(new Float32Array([0.5, 1, 0, 0.6, 0.5, 0.6, 1, 0.6, 0.5, 0]), 2));
+  sail.setIndex([0, 1, 2, 0, 2, 3, 1, 4, 2, 2, 4, 3]);
+  sail.computeVertexNormals();
+  stock.add(sail, place, 0xc2452a, KIND.cloth);
+  stock.add(tube([[0, -4.8, 0.1], [0.8, -6.4, 0.2], [-0.6, -8.2, 0.2], [0.5, -10, 0.2]], 0.06, 24, 5), place, 0xd8c8a0, KIND.cloth);
+  for (const [bx, by, turn] of [[0.6, -6.3, 0.5], [-0.5, -8.1, -0.4], [0.4, -9.8, 0.7]] as const) plank(stock, 1.5, 0.5, 0.08, place.clone().multiply(spot(bx, by, 0.25, 0, 0, turn)), 0xe0a92e, KIND.cloth);
+};
+/** Where it hangs until the wind is right. */
+export const KITE_AT = spot(-ROOM.half + 0.5, 11, -26, 0, Math.PI / 2, 0.2);
+
+/** What the rest of the room is used for: a chest of their things, her low table, and a game chalked on the boards. */
 export const SUWE = { x: 9.4, z: -39, step: 4.2 };
 const corners = (stock: Stock): void => {
   // The chest, with a cushion on it.
@@ -658,16 +672,6 @@ const corners = (stock: Stock): void => {
   for (const dz of [-3.4, 3.4]) plank(stock, 0.15, 5.6, 0.7, spot(x + 3.02, FLOOR + 2.9, z + dz), 0xb98a3c, KIND.brass);
   stock.add(new SphereGeometry(0.42, 16, 12), spot(x + 3.2, FLOOR + 4.1, z), 0xb98a3c, KIND.brass);
   stock.add(carved((ax, ay, az) => egg(ax, ay, az, [0, 0, 0], [2.6, 1.0, 3.2]) + 0.06 * Math.sin(ax * 2 + az), [-3, -1.4, -3.6], [3, 1.4, 3.6], 0.3), spot(x, FLOOR + 6.5, z + 1.5, 0, 0.3, 0.06), 0xb5622a, KIND.cloth);
-  // A kite, hung up until the wind is right.
-  const kite = new BufferGeometry();
-  kite.setAttribute("position", new BufferAttribute(new Float32Array([0, 4.6, 0, -3.3, 0.9, 0, 0, 0.9, 0.35, 3.3, 0.9, 0, 0, -4.8, 0]), 3));
-  kite.setAttribute("uv", new BufferAttribute(new Float32Array([0.5, 1, 0, 0.6, 0.5, 0.6, 1, 0.6, 0.5, 0]), 2));
-  kite.setIndex([0, 1, 2, 0, 2, 3, 1, 4, 2, 2, 4, 3]);
-  kite.computeVertexNormals();
-  const at = spot(-ROOM.half + 0.5, 11, -26, 0, Math.PI / 2, 0.2);
-  stock.add(kite, at, 0xc2452a, KIND.cloth);
-  stock.add(tube([[0, -4.8, 0.1], [0.8, -6.4, 0.2], [-0.6, -8.2, 0.2], [0.5, -10, 0.2]], 0.06, 24, 5), at, 0xd8c8a0, KIND.cloth);
-  for (const [bx, by, turn] of [[0.6, -6.3, 0.5], [-0.5, -8.1, -0.4], [0.4, -9.8, 0.7]] as const) plank(stock, 1.5, 0.5, 0.08, at.clone().multiply(spot(bx, by, 0.25, 0, 0, turn)), 0xe0a92e, KIND.cloth);
   // Her table is low enough to kneel at, and never tidy.
   const [tx, tz] = [HERS.x, HERS.z + 5];
   plank(stock, 9, 0.5, 5.6, spot(tx, FLOOR + 2.6, tz), 0x2f7f7a, KIND.paint);
