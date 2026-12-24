@@ -12,6 +12,7 @@ import {
 } from "three";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 import { createBloom } from "./bloom";
+import { createQuality } from "./quality";
 import { IS_TOUCH } from "../shared/device";
 import { drawn } from "../shared/drawn";
 import { defaultGradeProfile } from "../shared/postfx";
@@ -109,23 +110,6 @@ const MAX_CANVAS_PIXELS = IS_TOUCH ? 2_200_000 : 6_000_000;
 /** How hard to sharpen a stretched picture. */
 const SHARPEN = 0.22;
 
-/**
- * What to give up, in order, once a screen's extra sharpness is gone: smooth
- * edges first, then detail, then glow. Shadows stay: turning them off would mean
- * preparing every material again, which is the very freeze this avoids.
- */
-const SAVINGS = [
-  { scale: 1, samples: 4, bloom: true },
-  { scale: 0.85, samples: 0, bloom: true },
-  { scale: 0.65, samples: 0, bloom: true },
-  { scale: 0.45, samples: 0, bloom: false },
-];
-const MOST_SAVING = SAVINGS.length - 1;
-/** A frame this slow means a long way to go, so don't take it one step at a time. */
-const CRAWLING_SECONDS = 0.1;
-/** Steady for this long, try one step sharper again. Each time that fails, wait longer. */
-const RETRY_SECONDS = 4;
-const LONGEST_RETRY_SECONDS = 300;
 /** Give up waiting for materials after this long, and draw anyway. */
 const PREPARE_LIMIT_MS = 30_000;
 
@@ -164,8 +148,8 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const gpuInfo = gl.getExtension("WEBGL_debug_renderer_info");
   const software = gpuInfo !== null &&
     /swiftshader|llvmpipe|software|basic render/i.test(String(gl.getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL)));
-  let saving = software ? MOST_SAVING : 0;
-  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: SAVINGS[saving]!.samples });
+  const quality = createQuality(IS_TOUCH, software, () => syncSize());
+  const sceneTarget = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: quality.rung.samples });
   const bloom = createBloom();
   let bloomOn = false;
   const finish = new ShaderMaterial(FinishShader);
@@ -186,7 +170,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   const draw = (): void => {
-    const glowing = bloomOn && SAVINGS[saving]!.bloom;
+    const glowing = bloomOn && quality.rung.bloom;
     finish.uniforms.uBloom!.value = glowing ? 1 : 0;
     renderer.setRenderTarget(sceneTarget);
     renderer.render(scene, camera);
@@ -312,7 +296,6 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
 
   let frameHandler: ((dt: number) => void) | null = null;
   let rafId = 0;
-  let lastTs = 0;
   const stats = { cpuMs: 0 };
 
   const size: ViewportSize = {
@@ -321,77 +304,32 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
     dpr: 1,
   };
 
-  let pace = 60;
-
-  // Quality governor: start sharp, step down if the machine can't keep up.
-  let maxDpr = 2;
-  let slowTime = 0;
-  let steadyTime = 0;
-  let sinceRaised = Infinity;
-  let retryAfter = RETRY_SECONDS;
-  /** Far too weak to try again. */
-  let crawled = software;
   /** Getting something ready holds frames up, which says nothing about how fast they are drawn. */
   let warming = 0;
-  const governResolution = (dt: number): void => {
-    if (dt <= 0 || pace < 30 || warming > 0) return; // first frame, nobody there, or busy with something else
-    // One long pause isn't a slow machine, so no single frame counts for much.
-    slowTime = dt > 1.4 / pace ? slowTime + Math.min(dt, 0.4) : Math.max(0, slowTime - dt * 2);
-    // A busy moment, like the camera starting, shouldn't leave the picture soft for good.
-    const target = saving === MOST_SAVING ? Math.min(pace, 30) : pace;
-    steadyTime = dt < 1.25 / target ? steadyTime + dt : Math.max(0, steadyTime - dt * 4);
-    sinceRaised += dt;
-    if (sinceRaised > 30 && sinceRaised < 1e6) {
-      retryAfter = RETRY_SECONDS;
-      sinceRaised = Infinity;
-    }
-    if (!crawled && steadyTime > retryAfter && (saving > 0 || maxDpr < 2)) {
-      if (saving > 0) saving--;
-      else maxDpr = Math.min(2, maxDpr + 0.25);
-      steadyTime = slowTime = sinceRaised = 0;
-      syncSize();
-      return;
-    }
-    if (slowTime < 1.5) return;
-    slowTime = steadyTime = 0;
-    if (sinceRaised < 30) retryAfter = Math.min(retryAfter * 3, LONGEST_RETRY_SECONDS);
-    sinceRaised = Infinity;
-    if (dt > CRAWLING_SECONDS && saving < MOST_SAVING) {
-      maxDpr = 1;
-      saving = MOST_SAVING;
-      crawled = true;
-    } else if (size.dpr > 1) maxDpr = Math.max(1, size.dpr - 0.25);
-    else if (saving < MOST_SAVING) saving++;
-    else return;
-    syncSize();
-  };
 
   const syncSize = (): void => {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const dpr = Math.min(
-      window.devicePixelRatio || 1,
-      maxDpr,
-      Math.max(1, Math.sqrt(MAX_PIXELS / Math.max(width * height, 1))),
-    );
+    const { samples, share, densest = Infinity } = quality.rung;
+    const dense = window.devicePixelRatio || 1;
+    const dpr = Math.min(densest, share * Math.min(dense, 2, Math.max(1, Math.sqrt(MAX_PIXELS / Math.max(width * height, 1)))));
 
     size.width = width;
     size.height = height;
     size.dpr = dpr;
 
     camera.aspect = width / Math.max(height, 1);
-    const { scale, samples } = SAVINGS[saving]!;
     if (sceneTarget.samples !== samples) {
       sceneTarget.dispose();
       sceneTarget.samples = samples;
     }
-    drawn.ratio = dpr * scale;
+    drawn.ratio = dpr;
     // Stretching is ours to do well, unless even that is too much.
-    const full = saving === MOST_SAVING ? 0 : Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(width * height, 1)));
+    const full = quality.lastResort ? 0 : Math.min(dense, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(width * height, 1)));
     renderer.setPixelRatio(Math.max(drawn.ratio, full));
     renderer.setSize(width, height, false);
-    const pixelWidth = Math.max(1, Math.floor(width * dpr * scale));
-    const pixelHeight = Math.max(1, Math.floor(height * dpr * scale));
+    const pixelWidth = Math.max(1, Math.floor(width * dpr));
+    const pixelHeight = Math.max(1, Math.floor(height * dpr));
     drawn.width = pixelWidth;
     drawn.height = pixelHeight;
     (finish.uniforms.uDot!.value as Vector2).set(1 / pixelWidth, 1 / pixelHeight);
@@ -405,20 +343,16 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
 
   // Time spent hidden isn't a slow frame.
   const handleVisibility = (): void => {
-    lastTs = 0;
+    quality.pause();
   };
   document.addEventListener("visibilitychange", handleVisibility);
 
   const loop = (ts: number): void => {
-    // The margin lets a screen refresh that is a touch early still count.
-    // Struggling machines aim for fewer frames, leaving time for everything else.
-    if (lastTs !== 0 && ts - lastTs < 800 / (saving === MOST_SAVING ? Math.min(pace, 30) : pace)) {
+    const dt = quality.turn(ts / 1000, !prepared || warming > 0);
+    if (dt === null) {
       rafId = window.requestAnimationFrame(loop);
       return;
     }
-    const dt = lastTs === 0 ? 0 : (ts - lastTs) / 1000;
-    lastTs = ts;
-    if (prepared) governResolution(dt);
     // Static grain under reduced motion — the flicker is the motion.
     if (!reducedMotion) {
       finish.uniforms.uTime!.value = ts / 1000;
@@ -482,7 +416,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
         console.error("[renderer] could not prepare in the background:", error);
       }
       if (mine !== preparation) return; // another scene has taken over
-      lastTs = 0;
+      quality.pause();
       prepared = true;
     },
     size,
@@ -491,7 +425,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       frameHandler = handler;
     },
     setPace(fps) {
-      pace = fps;
+      quality.setPace(fps);
     },
     resize() {
       syncSize();
@@ -505,7 +439,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       if (rafId !== 0) {
         return;
       }
-      lastTs = 0;
+      quality.pause();
       rafId = window.requestAnimationFrame(loop);
     },
     stop() {

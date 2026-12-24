@@ -186,6 +186,8 @@ interface Kind {
   fine?: boolean;
   /** Round the sides and the back: from in front, too far off for its shadow to matter. */
   far?: boolean;
+  /** Not only leaves. */
+  trunk?: boolean;
 }
 
 /** Behind the top of the hill, so out of sight from in front. */
@@ -201,8 +203,8 @@ const KINDS: Kind[] = [
   // The wood on the hill, in three kinds of tree.
   { make: () => makeTree(3, 15, 72, 0.080, 0.2, 0x37602a), count: 105, area: [-36, 8, -65, -36], ground: [2.0, 16], size: [3.2, 5.6], room: 3, seed: 5 },
   { make: () => makeTree(8, 12, 68, 0.088, 0.08, 0x4b732c), count: 85, area: [-36, 17, -64, -33], ground: [1.7, 16], size: [2.2, 3.9], room: 2.6, seed: 17 },
-  { make: (pause) => palm(pause, 2.2, 2), count: 15, area: [-34, 16, -62, -32], ground: [1.2, 9], size: [0.75, 1.15], room: 2.5, seed: 23 },
-  { make: (pause) => palm(pause, 5.1, -1.6), count: 7, area: [-27, -17, -28, -9], ground: [1.0, 5], size: [0.75, 1.2], room: 1, seed: 31 },
+  { trunk: true, make: (pause) => palm(pause, 2.2, 2), count: 15, area: [-34, 16, -62, -32], ground: [1.2, 9], size: [0.75, 1.15], room: 2.5, seed: 23 },
+  { trunk: true, make: (pause) => palm(pause, 5.1, -1.6), count: 7, area: [-27, -17, -28, -9], ground: [1.0, 5], size: [0.75, 1.2], room: 1, seed: 31 },
   // Bushes, some in flower, and broad-leaved plants round the clearing.
   { make: () => makeTree(21, 8, 66, 0.110, 0, 0x466f2b, undefined, true), count: 120, area: [-28, 20, -40, -3], ground: [1.15, 6], size: [0.8, 1.9], room: 0.6, seed: 41 },
   { make: () => makeTree(33, 7, 64, 0.108, 0, 0x3f682e, 0xd63a4e, true), count: 26, area: [-14, 14, -33, -20], ground: [1.15, 4], size: [0.8, 1.4], room: 0.3, seed: 57 },
@@ -219,7 +221,7 @@ const KINDS: Kind[] = [
 ];
 
 /** Builds and plants it all. Fewer of everything where there is less to draw with. Each piece says if it is `fine`, and if it is `behind` the hill. */
-export const plantIsland = async (material: Material, software: boolean, pause: Pause): Promise<InstancedMesh[]> => {
+export const plantIsland = async (leaves: Material, living: Material, software: boolean, pause: Pause): Promise<InstancedMesh[]> => {
   const share = software ? 0.2 : IS_TOUCH ? 0.65 : 1;
   const meshes: InstancedMesh[] = [];
   const up = new Vector3(0, 1, 0);
@@ -248,7 +250,7 @@ export const plantIsland = async (material: Material, software: boolean, pause: 
     }
     for (const places of [near, behind]) {
       if (!places.length) continue;
-      const mesh = new InstancedMesh(geometry, material, places.length);
+      const mesh = new InstancedMesh(geometry, kind.trunk ? living : leaves, places.length);
       places.forEach((one, i) => mesh.setMatrixAt(i, one));
       mesh.frustumCulled = false;
       mesh.userData = { fine: !!kind.fine, far: !!kind.far, behind: places === behind };

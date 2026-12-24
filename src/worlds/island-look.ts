@@ -2,9 +2,9 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, DataTexture, DataUtils, DoubleSide, HalfFloatType, LinearFilter,
   LinearMipmapLinearFilter, RedFormat, RepeatWrapping, RGBAFormat, ShaderMaterial, Vector3, type Matrix4, type Texture,
 } from "three";
-import { LIGHT_AT, SCREEN_VERTEX, SEA_Y } from "./fall-path";
+import { BACKDROP_VERTEX, LIGHT_AT, SEA_Y } from "./fall-path";
 import { lerp, smooth } from "../shared/math";
-import { FALLS, FIRE_AT, HOUSE_FRONT, KIND, land, LAND_MAP, LANTERN_AT, WINDOW_SIZE } from "./island-land";
+import { FALLS, FIRE_AT, HOUSE_FRONT, KIND, land, LAND_MAP, LANTERN_AT, WINDOW_SIZE, type Kind } from "./island-land";
 import { PHOTOS } from "./island-photos";
 import { noise } from "./space-look";
 
@@ -287,12 +287,11 @@ export const makeLandMap = async (pause: Pause): Promise<Texture> => {
 /** The sea and the sky, worked out per pixel, so they reach the horizon from any height. */
 export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderMaterial({
   uniforms,
-  depthTest: false,
   depthWrite: false,
-  vertexShader: SCREEN_VERTEX,
+  vertexShader: BACKDROP_VERTEX,
   fragmentShader: /* glsl */ `
     uniform vec3 uEye;
-    uniform vec2 uScreen;
+    uniform mat4 uMirrorFrom;
     uniform float uTime, uGlow, uStirred, uBlaze, uLantern, uLure, uGlass;
     uniform vec4 uBells[4];
     uniform vec3 uBellsAt;
@@ -306,6 +305,8 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
     ${LAMPS}
     ${SHADOWS}
     const float SEA = ${SEA};
+    /** The shore in front of the house. */
+    const vec3 MIDDLE = vec3(-2.0, SEA, -27.0);
 
     /** Jellyfish just under the water, beating: pale by day, alight at night. Drawn the way they face you, and bent by the waves. */
     vec3 bells(vec3 color, vec2 p, vec3 dir, vec2 slope, vec3 day) {
@@ -412,8 +413,11 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
         float facing = clamp(dot(up, -dir), 0.0, 1.0);
         float shine = 0.02 + 0.98 * pow(1.0 - facing, 5.0) / (1.0 + 2.2 * rough);
         vec3 mirrored = air(normalize(bounce));
-        // What stands in the water or beside it, from the same view upside down.
-        vec2 at = gl_FragCoord.xy / uScreen;
+        // What stands in the water or beside it, from the same view upside down. That may be the last frame's view, where
+        // it stood a little elsewhere. So follow the glance on from the water to about as far off as the island.
+        vec3 beyond = p + vec3(dir.x, -dir.y, dir.z) * max(distance(uEye, MIDDLE) - far, 0.0);
+        vec4 was = uMirrorFrom * vec4(beyond, 1.0);
+        vec2 at = was.xy / was.w * 0.5 + 0.5;
         vec2 shift = vec2(slope.x * 0.10, slope.y * 0.42) * smoothstep(0.0, 1.6, depth);
         vec4 solid = 0.5 * (texture2D(uMirror, at + shift) + texture2D(uMirror, at + shift * 0.55));
         mirrored = mirrored * (1.0 - solid.a) + solid.rgb;
@@ -493,8 +497,10 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
 /**
  * Everything solid. `place` takes a piece from its own space to the rig's. The
  * same material draws the shadows, as `uCasting`, so there is only one to get ready.
+ * Say if it is `only` for some kinds: the graphics card then never has to make
+ * room for the rest, which every pixel of every leaf would pay for.
  */
-export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMaterial => new ShaderMaterial({
+export const createSurface = (uniforms: Uniforms, place: Matrix4, only?: readonly Kind[]): ShaderMaterial => new ShaderMaterial({
   side: DoubleSide,
   uniforms: { ...uniforms, uPlace: { value: place } },
   vertexShader: /* glsl */ `
@@ -538,6 +544,7 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
     ${noise(3)}
     ${LIGHTING}
     ${PHOTOS}
+    #define IS(which) (${only ? `(${only.map((kind) => `which == ${kind}`).join(" || ")}) && ` : ""}kind == which)
     void main() {
       float high = vPlace.y - (${SEA});
       vec3 along = dFdx(vPlace), down = dFdy(vPlace);
@@ -547,12 +554,12 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
       float away = length(look);
       look /= away;
       vec3 normal = normalize(vNormal);
-      int kind = int(vKind + 0.5);
-      if (kind == ${KIND.glow}) {
+      ${only?.length === 1 ? `const int kind = ${only[0]}` : "int kind = int(vKind + 0.5)"};
+      if (IS(${KIND.glow})) {
         gl_FragColor = vec4(vColor * (0.12 + (0.38 + 5.0 * uLamp) * uLantern), 1.0);
         return;
       }
-      if (kind != ${KIND.land} && kind != ${KIND.leaf} && dot(normal, look) < 0.0) normal = -normal;
+      if (!IS(${KIND.land}) && !IS(${KIND.leaf}) && dot(normal, look) < 0.0) normal = -normal;
       vec3 flat_ = normal;
       vec3 base = vColor;
       float open = 1.0, wet = 0.0;
@@ -560,9 +567,9 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
       float dot_ = sqrt(length(along) * length(down));
       #define SEEN(fine) (1.0 - smoothstep(0.40, 1.30, dot_ * (fine)))
       // Once the photographs are in, whatever they cover isn't worked out by hand as well.
-      bool drawn = uReal < 1.0, pictured = !drawn && (kind == ${KIND.stone} || kind == ${KIND.bark});
+      bool drawn = uReal < 1.0, pictured = !drawn && (IS(${KIND.stone}) || IS(${KIND.bark}));
       float mottle = fbm(vPlace * 1.4), grain = pictured ? 0.5 : mix(0.5, noise3(vPlace * 9.0), SEEN(9.0));
-      if (kind == ${KIND.land}) {
+      if (IS(${KIND.land})) {
         open = vColor.r;
         bool sandy = high < 0.6;
         float fine = drawn || !sandy ? mix(0.5, noise3(vPlace * 27.0), SEEN(27.0)) : 0.5;
@@ -643,14 +650,14 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
           tip = (tip * mix(0.22, 0.75, inland) + dip * 0.16 * SEEN(11.0)) * (1.0 - uReal * (1.0 - soil));
         }
         normal = normalize(normal - (1.0 - 0.7 * wet) * vec3(tip.x, 0.0, tip.y) - broken + lean * (1.0 - 0.6 * wet));
-      } else if (kind == ${KIND.leaf}) {
+      } else if (IS(${KIND.leaf})) {
         // New growth is yellower, old growth bluer, in drifts across the whole wood.
         base *= mix(vec3(0.72, 0.88, 1.02), vec3(1.32, 1.16, 0.72), smoothstep(0.25, 0.75, noise3(vPlace * 0.55 + 4.0))) * (0.72 + 0.56 * mottle);
         // By moonlight you see their shape more than their colour.
         base = mix(base, dot(base, vec3(0.3, 0.6, 0.1)) * vec3(0.62, 0.86, 0.92), 0.62 * uMoon);
-      } else if (kind == ${KIND.tin}) {
+      } else if (IS(${KIND.tin})) {
         base = mix(base, vec3(0.36, 0.145, 0.065), smoothstep(0.40, 0.62, fbm(vPlace * vec3(2.2, 0.9, 0.9) + 5.0)));
-      } else if (kind == ${KIND.wall}) {
+      } else if (IS(${KIND.wall})) {
         // Old paint: streaked by rain, damp at the foot, and gone in places.
         float run = fbm(vPlace * vec3(5.0, 0.55, 5.0) + 2.0), chip = fbm(vPlace * 2.6 + 11.0);
         float floor_ = vPlace.y - (${(LIGHT_AT.y - WINDOW_SIZE.y).toFixed(3)});
@@ -658,7 +665,7 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         base *= 1.0 - 0.42 * smoothstep(0.42, 0.68, run) * smoothstep(0.6, 3.2, floor_);
         base = mix(base, vec3(0.30, 0.255, 0.205) * (0.8 + 0.4 * grain), 0.75 * smoothstep(0.61, 0.66, chip + 0.12 * smoothstep(1.1, 0.0, floor_)));
         base = mix(base, vec3(0.17, 0.155, 0.11), 0.7 * smoothstep(0.75, 0.05, floor_ + 0.6 * (run - 0.5)));
-      } else if (kind == ${KIND.stone}) {
+      } else if (IS(${KIND.stone})) {
         // Split and pitted, with pale crusts of lichen, darker where the sea reaches.
         if (uReal < 1.0) {
           vec3 q = vPlace * vec3(2.0, 2.9, 2.0);
@@ -693,7 +700,7 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         base *= 0.74 + 0.30 * mottle + 0.22 * grain;
         base = mix(base, vec3(dot(base, vec3(0.34))) * vec3(1.25, 1.08, 0.88) + 0.03, 0.28 * smoothstep(0.55, 0.66, scuff));
         wet = smoothstep(0.35, 0.05, high);
-        if (kind == ${KIND.bark} && uReal > 0.0) {
+        if (IS(${KIND.bark}) && uReal > 0.0) {
           vec3 tone, lean;
           wrap(uBarkTone, uBarkBump, vStill / 1.3, along / 1.3, down / 1.3, flat_, tone, lean);
           base = mix(base, vColor * (0.85 + 0.25 * mottle) * tone, uReal);
@@ -701,11 +708,11 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
         }
       }
       base *= 1.0 - 0.5 * wet;
-      bool leafy = kind == ${KIND.leaf};
+      bool leafy = IS(${KIND.leaf});
       // Rained on, things are darker, and what faces up shines.
       base *= 1.0 - (leafy ? 0.10 : 0.26) * uRain * (1.0 - wet);
-      float polish = kind == ${KIND.tin} ? 0.55 : leafy ? 0.05 : 0.05 + (kind == ${KIND.stone} ? 0.26 : 0.6) * wet;
-      polish += leafy || kind == ${KIND.tin} ? 0.0 : 0.20 * uRain * max(flat_.y, 0.0) * (1.0 - wet);
+      float polish = IS(${KIND.tin}) ? 0.55 : leafy ? 0.05 : 0.05 + (IS(${KIND.stone}) ? 0.26 : 0.6) * wet;
+      polish += leafy || IS(${KIND.tin}) ? 0.0 : 0.20 * uRain * max(flat_.y, 0.0) * (1.0 - wet);
       gl_FragColor = vec4(lit(base, normal, flat_, look, away, open, wet, polish, leafy), 1.0);
     }`,
 });

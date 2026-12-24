@@ -1,6 +1,6 @@
 import {
   Color, Euler, Quaternion, DepthTexture, Group, HalfFloatType, type InstancedMesh, LessEqualCompare, LinearFilter, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera,
-  PlaneGeometry, Points, Vector2, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture,
+  PlaneGeometry, Points, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture,
 } from "three";
 import { drawn } from "../shared/drawn";
 import { physicalScreenCm, seeAsFarAs } from "../core/camera";
@@ -22,7 +22,7 @@ import { bowNow, rainNow, turnWeather } from "../shared/weather";
 import { createRain } from "./island-rain";
 import { ARRIVE_AT, CLOUD_HOUR, createHours } from "./island-hours";
 import { createMooring, HALF_LONG } from "./island-canoe";
-import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_FRONT, HOUSE_TURN, land, LANTERN_AT } from "./island-land";
+import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_FRONT, HOUSE_TURN, KIND, land, LANTERN_AT } from "./island-land";
 import { createFireflies, createGulls } from "./island-life";
 import { createLure } from "./island-lure";
 import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
@@ -49,6 +49,11 @@ const SHADOW_CENTRE = new Vector3(-1, -3, -31);
 const SHADOW_REACH = 38;
 /** Reflections are drawn this many times smaller: the waves break them up anyway. */
 const MIRROR_SHRINK = 2;
+/**
+ * While you hold nearly still, they are drawn every other frame. Only the palms swaying could give that away, and not in
+ * this time. Once you move further than this from where they were drawn, by the island's own measure, they'd trail behind.
+ */
+const MIRROR_KEEPS = { seconds: 0.06, eye: 0.1 };
 
 /** After a tap on the window: the light dips, then someone comes to look. */
 const DIP_SECONDS = 1.7;
@@ -145,7 +150,6 @@ export const createIslandWorld = (): IslandWorld => {
   const glow = { value: 1 };
   const hours = createHours();
   const looker = { value: new Vector3() };
-  const screen = { value: new Vector2(1, 1) };
   const ratio = { value: 1 };
   const flare = { value: 0 };
   const geometries: BufferGeometry[] = [];
@@ -176,6 +180,10 @@ export const createIslandWorld = (): IslandWorld => {
   const flip = new Matrix4();
   const turned = new Matrix4();
   const oldClear = new Color();
+  /** The view the reflections were last drawn from, when and where that was, and whether they have sat out a frame since. */
+  const mirrorFrom = { value: new Matrix4() };
+  const mirroredEye = new Vector3();
+  let [mirroredAt, mirrorRested] = [-Infinity, false];
 
   const casting = { value: 0 };
   const shadow: { value: DepthTexture | null } = { value: null };
@@ -385,8 +393,8 @@ export const createIslandWorld = (): IslandWorld => {
     stir.fit(view.half, view.near);
     await context.warm(stir.sheet);
     const uniforms = {
-      ...shared, ...screenUniforms(rig, context.camera), uScreen: screen,
-      uWaves: { value: waves }, uLand: { value: landMap }, uMirror: { value: mirror.texture },
+      ...shared, ...screenUniforms(rig, context.camera),
+      uWaves: { value: waves }, uLand: { value: landMap }, uMirror: { value: mirror.texture }, uMirrorFrom: mirrorFrom,
       ...stir.uniforms, ...lure.uniforms,
     };
     const add = (mesh: Mesh | Points, to: Object3D): void => {
@@ -396,7 +404,8 @@ export const createIslandWorld = (): IslandWorld => {
     };
     const horizon = new Mesh(new PlaneGeometry(2, 2), createHorizon(uniforms));
     horizon.frustumCulled = false;
-    horizon.renderOrder = -1000;
+    // After everything solid, which hides most of it. What you can see through still comes later.
+    horizon.renderOrder = 1000;
     add(horizon, rig.world);
     const far = createFarLights({ ...shared, uEye: { value: rig.eye }, uRatio: ratio });
     const lights = new Points(far.geometry, far.material);
@@ -410,6 +419,9 @@ export const createIslandWorld = (): IslandWorld => {
     add(beacon, rig.world);
 
     const surface = createSurface(shared, new Matrix4());
+    // Most of what there is to draw is leaves. Then palms, and whatever moves about.
+    const leaves = createSurface(shared, new Matrix4(), [KIND.leaf]);
+    const living = createSurface(shared, new Matrix4(), [KIND.leaf, KIND.bark, KIND.plain]);
     const built = await buildIsland(breathe, context.software);
     const ground = new Mesh(built.ground, surface);
     // The far islands are always in it, so it is never out of sight.
@@ -418,8 +430,8 @@ export const createIslandWorld = (): IslandWorld => {
     const standIns = new Mesh(built.standIns, surface);
     standIns.frustumCulled = false;
     add(standIns, solid);
-    models = createModels(shared, surface, standIns, rig.eye);
-    for (const plants of await plantIsland(surface, context.software, breathe)) {
+    models = createModels(shared, living, standIns, rig.eye);
+    for (const plants of await plantIsland(leaves, living, context.software, breathe)) {
       add(plants, solid);
       planted.push(plants);
     }
@@ -441,9 +453,9 @@ export const createIslandWorld = (): IslandWorld => {
     add(spray.points, rig.world);
     rain = createRain({ ...air, uEye: { value: rig.eye } }, context.software);
     add(rain.mesh, rig.world);
-    const birds = createBirds(surface);
+    const birds = createBirds(living);
     await breathe();
-    const palms = createPalms(surface, shaking, {
+    const palms = createPalms(living, shaking, {
       land(at, hard, wet) {
         if (wet) plunge(at, 0.35 + 0.4 * hard);
         else for (let i = 0; i < 6; i++) spray.throw({ x: at.x, y: at.y - 0.1, z: at.z, vx: (Math.random() - 0.5) * 2.4, vy: 0.4 + 0.9 * Math.random(), vz: (Math.random() - 0.5) * 2.4, life: 0.8, size: 0.16 + 0.14 * Math.random(), weight: 0 });
@@ -455,9 +467,9 @@ export const createIslandWorld = (): IslandWorld => {
         }
       },
     });
-    const crabs = createCrabs(surface);
+    const crabs = createCrabs(living);
     await breathe();
-    const dolphins = createDolphins(surface, (at, strength, leaving) => {
+    const dolphins = createDolphins(living, (at, strength, leaving) => {
       plunge(at, strength);
       voice?.playing?.breach(sideOf(at.x, at.z), strength * Math.min(loudAt(at), 1), leaving);
     });
@@ -515,14 +527,18 @@ export const createIslandWorld = (): IslandWorld => {
 
   /** Draws the island upside down, as the still water would show it. */
   const reflect = ({ renderer, camera, software }: AppContext): void => {
-    screen.value.set(drawn.width, drawn.height);
     tall.value = drawn.height;
     ratio.value = drawn.ratio;
-    // With no graphics card, every other frame has to do.
-    if (software && frame % 2 && mirror.width > 1) return;
     const shrink = software ? 4 : MIRROR_SHRINK;
-    const [width, height] = [Math.ceil(screen.value.x / shrink), Math.ceil(screen.value.y / shrink)];
-    if (mirror.width !== width || mirror.height !== height) mirror.setSize(width, height);
+    const [width, height] = [Math.ceil(drawn.width / shrink), Math.ceil(drawn.height / shrink)];
+    const fits = mirror.width === width && mirror.height === height;
+    const still = clock.value - mirroredAt < MIRROR_KEEPS.seconds && mirroredEye.distanceTo(rig.eye) < MIRROR_KEEPS.eye;
+    // With no graphics card, every other frame has to do even while you move.
+    mirrorRested = !mirrorRested && fits && (still || software);
+    if (mirrorRested) return;
+    mirroredAt = clock.value;
+    mirroredEye.copy(rig.eye);
+    if (!fits) mirror.setSize(width, height);
 
     // There and back through the rig, turned over at the water in between.
     flip.makeScale(1, -1, 1).setPosition(0, 2 * SEA_Y, 0);
@@ -532,6 +548,7 @@ export const createIslandWorld = (): IslandWorld => {
     below.matrixWorldInverse.copy(below.matrixWorld).invert();
     below.projectionMatrix.copy(camera.projectionMatrix);
     below.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+    mirrorFrom.value.multiplyMatrices(below.projectionMatrix, below.matrixWorldInverse).multiply(rig.world.matrixWorld);
     looker.value.copy(rig.eye);
     looker.value.y = 2 * SEA_Y - looker.value.y;
 

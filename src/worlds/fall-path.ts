@@ -104,15 +104,18 @@ export const createRig = (floor: (x: number, z: number) => number = () => -Infin
 export type Rig = ReturnType<typeof createRig>;
 
 /** Draws over the whole screen, giving each pixel its line of sight in the rig's own space. */
-export const SCREEN_VERTEX = /* glsl */ `
+const screenVertex = (depth: string): string => /* glsl */ `
   uniform mat4 uFromScreen;
   uniform mat4 uFromCamera;
   varying vec3 vRay;
   void main() {
     vec4 far = uFromScreen * vec4(position.xy, 1.0, 1.0);
     vRay = mat3(uFromCamera) * (far.xyz / far.w);
-    gl_Position = vec4(position.xy, 0.0, 1.0);
+    gl_Position = vec4(position.xy, ${depth}, 1.0);
   }`;
+export const SCREEN_VERTEX = screenVertex("0.0");
+/** The same, but behind everything. Drawn last, it is only worked out where it shows. */
+export const BACKDROP_VERTEX = screenVertex("1.0");
 
 export const screenUniforms = (rig: Rig, camera: PerspectiveCamera) => ({
   uFromScreen: { value: camera.projectionMatrixInverse },
