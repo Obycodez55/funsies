@@ -328,6 +328,7 @@ export const createRoom = (): RoomWorld => {
       stool: createStool(stool, ade),
       prayer: createPrayerSteps(ade, { mat: mats[0], on: spots.pray, kept: new Vector3(-25.2, FLOOR + 6.3, -34), keptTurn: Math.PI / 2, from: [-16.4, -34], face: -Math.PI / 2 }),
       quran, sister, sheet, bedding: extras.bedding,
+      lantern: (on) => void (on !== burning && turnLantern()),
     }, playing);
     // His cap spends the night beside his pillow.
     for (const part of ade.cap.children as Mesh[]) {
@@ -505,9 +506,16 @@ export const createRoom = (): RoomWorld => {
     swing.vz += (Math.random() - 0.5) * hard;
   };
   const isToy = (what: What | "room"): what is Thing => what === "drum" || what === "ball" || what === "orange" || what === "book";
+  const turnLantern = (): void => {
+    push(0.8 * (Math.random() < 0.5 ? -1 : 1));
+    playing()?.say("creak", 0.6);
+    playing()?.say(burning ? "huff" : "pop", 0.5);
+    burning = !burning;
+    byHand = true;
+  };
   /** What a tap does. */
   const touch = (what: What, at: Vector3): void => {
-    life?.company();
+    life?.company(what === "ear");
     if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "door"].includes(what)) sister.slighted();
     if (isToy(what)) return void life?.take(what);
     if (what === "door") return life?.call();
@@ -517,11 +525,7 @@ export const createRoom = (): RoomWorld => {
     }
     if (what === "ear") return life?.talkTo();
     if (what === "lantern") {
-      push(0.8 * (Math.random() < 0.5 ? -1 : 1));
-      playing()?.say("creak", 0.6);
-      playing()?.say(burning ? "huff" : "pop", 0.5);
-      burning = !burning;
-      byHand = true;
+      turnLantern();
     } else if (what === "jar" || what === "mobile" || what === "gecko") extras?.touch(what);
     else ade?.poke(what, at);
   };
@@ -561,6 +565,7 @@ export const createRoom = (): RoomWorld => {
       } else if (command.type === "touch" && ade) {
         const { thing } = command;
         whose = ade;
+        life?.company(thing === "ear");
         skills.push("touch");
         if (thing === "head") for (let i = 0; i < 24; i++) ade.stroke(centre("head").add(new Vector3(1.5, 0, 0)), 0.3, 0, 0.03);
         else if (thing === "tummy" || thing === "nose") ade.poke(thing, centre(thing));

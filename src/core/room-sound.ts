@@ -1,5 +1,5 @@
 import { IS_TOUCH } from "../shared/device";
-import type { Said } from "./echo";
+import type { Voice } from "./voices";
 import { bring, RAIN } from "./fetched";
 
 export type RoomSound =
@@ -286,8 +286,10 @@ export const createRoomVoice = (context: BaseAudioContext) => {
       beat(context.currentTime + 0.01 + inSeconds, high, to, hard, seconds);
     },
     /** Says something recorded, and tells how long it will take. */
-    speak({ buffer, seconds, loudness }: Said): number {
+    speak({ samples, seconds, loudness }: Voice): number {
       const source = context.createBufferSource();
+      const buffer = context.createBuffer(1, samples.length, context.sampleRate);
+      buffer.copyToChannel(samples, 0);
       source.buffer = buffer;
       const bright = context.createBiquadFilter();
       bright.type = "highpass";

@@ -304,6 +304,56 @@ canvas {
   }
 }
 
+.voice-choice {
+  position: fixed;
+  bottom: calc(30px + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 21;
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px 22px;
+  border: 1px solid rgba(220, 232, 255, 0.14);
+  border-radius: 20px;
+  background: rgba(6, 11, 22, 0.98);
+  color: #e8f0ff;
+  translate: -50% 0;
+}
+
+.voice-choice h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.voice-choice p {
+  margin: 0 0 16px;
+  color: #c3cee2;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.voice-choice div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-choice button {
+  flex: 1 1 160px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid rgba(220, 232, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(30, 38, 60, 0.8);
+  color: #e8f0ff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.voice-choice button:hover {
+  background: rgba(48, 60, 92, 0.9);
+}
+
 .passage-dark {
   position: fixed;
   inset: 0;

@@ -3,3 +3,7 @@ dist
 .DS_Store
 .claude
 .measure
+.env
+.env.*
+!.env.example
+.vercel

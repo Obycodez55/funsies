@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Does Ade understand you?</title>
+    <style>
+      :root { color-scheme: dark; font-family: Inter, -apple-system, "Segoe UI", sans-serif; }
+      body { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; background: #0a0e18; color: #e8f0ff; line-height: 1.5; }
+      h1 { font-size: 26px; margin: 0 0 8px; }
+      p { color: #c3cee2; margin: 0 0 16px; }
+      #now { margin: 24px 0; padding: 22px; border-radius: 16px; background: #151c2e; }
+      #say { font-size: 26px; font-weight: 600; margin: 0 0 6px; color: #fff; }
+      #state { min-height: 1.5em; margin: 0 0 16px; }
+      button { min-height: 44px; padding: 0 18px; margin: 0 8px 8px 0; border-radius: 999px; border: 1px solid #45526f; background: #232d47; color: inherit; font: inherit; cursor: pointer; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      table { width: 100%; border-collapse: collapse; font-size: 15px; }
+      td, th { text-align: left; padding: 7px 8px 7px 0; border-bottom: 1px solid #222b42; }
+      .right { color: #86e0a4; } .wrong { color: #ffab91; }
+    </style>
+  </head>
+  <body>
+    <h1>Does Ade understand you?</h1>
+    <p>Say each line your own way. Change the words if you'd put it differently. Each one is sent to Google's Gemini, so say nothing private. Nothing is saved here.</p>
+    <div id="now">
+      <p id="say"></p>
+      <p id="state" role="status"></p>
+      <button id="go" type="button">Say it</button>
+      <button id="skip" type="button">Skip</button>
+      <button id="copy" type="button">Copy the results</button>
+    </div>
+    <p id="score"></p>
+    <table><thead><tr><th>Line</th><th>Should be</th><th>He got</th><th>He heard</th><th>Seconds</th></tr></thead><tbody id="rows"></tbody></table>
+    <script type="module" src="/src/dev/voice-test.ts"></script>
+  </body>
+</html>

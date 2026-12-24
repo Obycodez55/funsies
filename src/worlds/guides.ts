@@ -1,3 +1,4 @@
+import { CAN_UNDERSTAND } from "../core/understand";
 import { IS_TOUCH } from "../shared/device";
 import type { Guide } from "../shared/types";
 
@@ -139,6 +140,8 @@ export const SEA_GUIDE: Guide = {
       ],
 };
 
+const EAR = CAN_UNDERSTAND ? "Talk to him: he copies you, and does what you ask if you let him" : "He says back what you say, mostly";
+
 export const ROOM_GUIDE: Guide = {
   name: "room-",
   hints: [
@@ -154,7 +157,7 @@ export const ROOM_GUIDE: Guide = {
         ["Rub Ade's head", "He likes that"],
         ["Tap his tummy, nose, feet or cap", "See what he does"],
         ["Tap his hand, then his palm", "High five"],
-        ["Tap his ear", "He says back what you say, mostly. Tap again to stop"],
+        ["Tap his ear", `${EAR}. Tap again to stop`],
         ["Drag the ball or the orange to him", "He plays with it, or eats it"],
         ["Tap the drum or the book", "He plays, or reads"],
         ["Tap the door", "Call his little sister, Ajoke"],
@@ -169,7 +172,7 @@ export const ROOM_GUIDE: Guide = {
         ["Rub Ade's head, or  1", "He likes that"],
         ["Click his tummy, nose or feet, or  2  3  5", "See what he does"],
         ["Click his hand, then his palm, or  4  twice", "High five"],
-        ["Click his ear, or  V", "He says back what you say, mostly. Again to stop"],
+        ["Click his ear, or  V", `${EAR}. Again to stop`],
         ["Drag him the ball or the orange, or  6  7", "He plays with it, or eats it"],
         ["Click the drum or the book, or  8  9", "He plays, or reads"],
         ["A", "He makes an animal's shadow"],

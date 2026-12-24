@@ -1,7 +1,11 @@
 import { Quaternion, Vector3, type Vector4 } from "three";
-import { chipmunk, createEar, type Ear, TRICKS, type Trick, tuneOf } from "../core/echo";
+import { createEar, createMimic, type Ear, type Mimic } from "../core/echo";
 import type { createRoomVoice } from "../core/room-sound";
+import { CAN_UNDERSTAND, understand } from "../core/understand";
+import { type Beat, type Trick, TRICKS } from "../core/voices";
+import type { Ask } from "../shared/asks";
 import { clamp, lerp, smooth } from "../shared/math";
+import { askToUnderstand, stopAsking } from "../ui/voice-choice";
 import { type Act, type Ade, FLAP, type Part } from "./ade";
 import { BACK_WINDOW, ROOM, SEAT } from "./room-set";
 import type { Feet } from "./ade-feet";
@@ -20,6 +24,8 @@ type Playing = ReturnType<typeof createRoomVoice>;
 const PATIENCE_SECONDS = 25;
 /** Left alone this long, he finds something to do. */
 const BORED_SECONDS = 9;
+/** Something you asked for that takes longer than this ends the conversation. */
+const DEED_SECONDS = 45;
 /** What he is doing while he has each of these. */
 const USES: Record<Thing, readonly Act[]> = { drum: ["drum", "listen", "speak"], ball: ["kick", "header"], orange: ["eat"], book: ["read"] };
 /** A bell pattern out of twelve, and how high the drum answers on each. */
@@ -29,7 +35,7 @@ const TWELFTH = 0.145;
 const KIND: Record<Animal, number> = { bird: 1, octopus: 2, whale: 3, saturn: 4, hers: 5 };
 
 /** What Ade does with himself: what he is given, what he hears, and what he gets up to when you leave him be. */
-export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding }, voice: () => Playing | null) => {
+export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void }, voice: () => Playing | null) => {
   const { feet, stool, prayer, quran, sister, bedding } = home;
   const later: Array<{ at: number; run: () => void }> = [];
   let time = 0;
@@ -47,7 +53,13 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
   let lamp = 0;
   let ear: Ear | null = null;
   let earOf: Playing | null = null;
-  let talk: { step: "asking" | "listening" | "saying" | "hers" | "drumming"; since: number } | null = null;
+  let mimic: Mimic | null = null;
+  let talk: { step: "asking" | "listening" | "thinking" | "saying" | "hers" | "drumming" | "doing"; since: number } | null = null;
+  /** Whether what you say may be sent off to be understood. */
+  let mayUnderstand = false;
+  /** What you asked for, until there is a gap to do it in, and what stops the asking. */
+  let wish: Ask | null = null;
+  let asking: AbortController | null = null;
   /** How often he has said something back, and how he last got it wrong. */
   let said = 0;
   let trick: Trick | null = null;
@@ -168,9 +180,16 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
 
   // ─── Talking ───────────────────────────────────────────────────────────────
 
+  const forgetWish = (): void => {
+    wish = null;
+    asking?.abort();
+    asking = null;
+  };
   function hush(): void {
     if (!talk) return;
     talk = null;
+    forgetWish();
+    stopAsking();
     ear?.close();
     voice()?.hush();
     if (ade.act === "listen" || ade.act === "speak") ade.rest();
@@ -180,34 +199,95 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     talk = { step: "listening", since: time };
     ade.start("listen");
   };
-  const heard = (sound: Float32Array): void => {
+  /** What he does about each thing you can ask for. Prayer and the Qur'an are never among them. */
+  const DEEDS: Record<Ask, () => void> = {
+    drum: () => {
+      if (held !== "drum") return take("drum");
+      ade.start("drum");
+      rhythm(3);
+    },
+    ball: () => take("ball"),
+    orange: () => take("orange"),
+    book: () => take("book"),
+    bird: () => show("bird"),
+    octopus: () => show("octopus"),
+    whale: () => show("whale"),
+    saturn: () => show("saturn"),
+    sister: () => call(),
+    draw: () => {
+      if (!sister.here || sister.abed) return call();
+      // She's already busy with something of her own.
+      if (!sister.play("show")) ade.start("shrug");
+    },
+    five: () => ade.start("offer"),
+    hello: () => ade.start("hello"),
+    laugh: () => {
+      ade.start("giggle");
+      voice()?.say("giggle", 0.6);
+    },
+    sulk: () => ade.start("sulk"),
+    sleep: () => ade.start("sleep"),
+    light: () => home.lantern(true),
+    dark: () => home.lantern(false),
+  };
+  /** Does what you asked, then listens again. */
+  const grant = (ask: Ask): void => {
+    forgetWish();
+    // Not a conversation while he sets about it, so that starting it doesn't end one.
+    talk = null;
+    ade.rest();
+    DEEDS[ask]();
+    // Nobody talks through a story, or in his sleep.
+    if (ask === "book" || ask === "sleep") return ear?.close();
+    talk = { step: "doing", since: time };
+  };
+  /** What you asked for comes before anything else he might do next. */
+  const unlessAsked = (otherwise: () => void): void => (wish ? grant(wish) : otherwise());
+
+  const heard = async (sound: Float32Array): Promise<void> => {
     const play = voice();
-    if (!talk || talk.step !== "listening" || !play) return;
+    if (!talk || talk.step !== "listening" || !play || !mimic) return;
     // Right the first time. After that, not always.
     const wrong = TRICKS.filter((one) => one !== trick);
     const now = said++ && Math.random() < 0.6 ? wrong[Math.floor(Math.random() * wrong.length)]! : null;
     trick = now ?? trick;
-    const his = chipmunk(play.context, sound, "ade", now);
-    const tune = tuneOf(sound, play.context.sampleRate);
+    forgetWish();
+    const thinking = { step: "thinking" as const, since: time };
+    talk = thinking;
+    const rate = play.context.sampleRate;
+    // His own voice first, then what is needed after it, while he is already talking.
+    const making = mimic.voice(sound, rate, "ade", now);
+    if (mayUnderstand) {
+      const stop = asking = new AbortController();
+      void mimic.wav(sound, rate).then((wav) => (stop.signal.aborted ? null : understand(wav, stop.signal))).then((ask) => {
+        if (!stop.signal.aborted) wish = ask;
+      });
+    }
+    const tuning = mimic.tune(sound, rate);
+    const hersToo = Math.random() < 0.7 ? mimic.voice(sound, rate, "ajoke") : null;
+    const his = await making;
+    if (talk !== thinking) return;
     talk = { step: "saying", since: time };
     ade.start("speak");
     const mine = talk;
     const seconds = play.speak(his);
     for (const { at, what } of his.noises) after(at, () => talk === mine && play.say(what, 0.7, 1.15));
-    after(seconds + 0.25, () => {
+    after(seconds + 0.25, async () => {
+      if (talk !== mine) return;
+      if (wish) return grant(wish);
+      const [tune, hers] = await Promise.all([tuning, hersToo]);
       if (talk !== mine) return;
       // Then his sister has a go, higher still.
-      const hers = Math.random() < 0.7 ? chipmunk(play.context, sound, "ajoke") : null;
       if (!hers || !sister.echo(hers.seconds)) return beatIt(tune);
       talk = { step: "hers", since: time };
       const turn = talk;
       ade.start("giggle");
       play.speak(hers);
-      after(hers.seconds + 0.9, () => talk === turn && (Math.random() < 0.5 ? beatIt(tune) : listen()));
+      after(hers.seconds + 0.9, () => talk === turn && unlessAsked(() => (Math.random() < 0.5 ? beatIt(tune) : listen())));
     });
   };
   /** The same again on the drum, which can talk as well as he can. */
-  const beatIt = (tune: ReturnType<typeof tuneOf>): void => {
+  const beatIt = (tune: Beat[]): void => {
     if (tune.length < 2) return listen();
     talk = { step: "drumming", since: time };
     const now = talk;
@@ -223,7 +303,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       const on = tune[i + 1];
       stroke(ready + (beat.at - first) * 1.12, beat.high, on ? lerp(beat.high, on.high, 0.45) : beat.high * 0.6, beat.hard, on ? clamp((on.at - beat.at) * 1.5, 0.22, 0.6) : 0.7);
     });
-    after(ready + (tune.at(-1)!.at - first) * 1.12 + 0.9, () => talk === now && listen());
+    after(ready + (tune.at(-1)!.at - first) * 1.12 + 0.9, () => talk === now && unlessAsked(listen));
   };
   /** Tapping his ear: he listens until you tap it again, or go. The only thing that ever turns the microphone on. */
   const askEar = async (): Promise<void> => {
@@ -235,15 +315,18 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     if (held !== "drum") putDown();
     if (!ear || earOf !== play) {
       ear?.dispose();
-      ear = createEar(play.context as AudioContext, heard);
+      ear = createEar(play.context as AudioContext, (sound) => void heard(sound));
       earOf = play;
     }
-    const asking = { step: "asking" as const, since: time };
-    talk = asking;
+    mimic ??= createMimic();
+    const starting = { step: "asking" as const, since: time };
+    talk = starting;
     ade.start("listen");
     const mine = ear;
+    mayUnderstand = CAN_UNDERSTAND && await askToUnderstand();
+    if (talk !== starting) return;
     const on = await mine.open();
-    if (talk !== asking) {
+    if (talk !== starting) {
       if (!talk) mine.close();
       return;
     }
@@ -579,9 +662,10 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       }
       if (["idle", "reach", "hello", "offer", "read", "gaze"].includes(ade.act)) ade.reachFor(ade.root.worldToLocal(b.copy(at)));
     },
-    /** You touched him or anything else, so he has company. */
-    company(): void {
+    /** You touched him or anything else, so he has company. It ends a conversation he was busy in, unless `ear`, which does that itself. */
+    company(ear = false): void {
       alone = 0;
+      if (!ear && talk?.step === "doing") hush();
     },
     update(dt: number, hour: number, lampNow: number): void {
       time += dt;
@@ -621,8 +705,18 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
 
       if (ear) ear.deaf = talk?.step !== "listening";
       if (talk) {
-        const doing = { asking: "listen", listening: "listen", saying: "speak", hers: null, drumming: "drum" }[talk.step];
+        const { step } = talk;
         if (ear?.speaking) talk.since = time;
+        // The answer came after everyone had finished.
+        if (step === "listening" && wish && !ear?.speaking) grant(wish);
+        else if (step === "doing") {
+          const busy = ade.act !== "idle" || occupied() || animal !== null;
+          if (time - talk.since > DEED_SECONDS) hush();
+          else if (time - talk.since > 0.8 && !busy) listen();
+        }
+      }
+      if (talk && talk.step !== "doing") {
+        const doing = { asking: "listen", listening: "listen", thinking: "listen", saying: "speak", hers: null, drumming: "drum" }[talk.step];
         // Poked, handed something, or bored of waiting: the microphone goes off with it.
         if ((doing ? ade.act !== doing : ade.act !== "giggle" && ade.act !== "idle") || (talk.step === "listening" && time - talk.since > PATIENCE_SECONDS)) hush();
       }
@@ -682,7 +776,10 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     },
     dispose(): void {
       talk = null;
+      forgetWish();
+      stopAsking();
       ear?.dispose();
+      mimic?.dispose();
     },
   };
 };

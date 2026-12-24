@@ -80,7 +80,8 @@ Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it a
 - `src/worlds/way-in.ts`, `src/worlds/curtain-glass.ts` — the way in through the lit window of the island house, and the curtain that blows across on the way
 - `src/worlds/room.ts` and the `room-*` files beside it — Ade's room: its light, its things, and what you find on each visit
 - `src/worlds/ade.ts` and the `ade-*` files, `src/worlds/sister.ts` — Ade and his little sister Ajoke: how they look, move and answer you. `src/worlds/bodies.ts` shapes them in a worker, so the island never stops for it
-- `src/core/echo.ts` — Ade says back what you say, higher and not always right, and Ajoke copies him. The microphone is off until you tap his ear and stops when you leave; nothing is saved or sent
+- `src/core/echo.ts`, `src/core/voices.ts` — Ade says back what you say, higher and not always right, and Ajoke copies him. The voices are made in a worker, so nothing stops for them. The microphone is off until you tap his ear and stops when you leave; nothing is saved, and nothing is sent unless you let him understand you
+- `api/understand.ts`, `src/core/understand.ts`, `src/shared/asks.ts` — Ade does what you ask. If you agree, each thing you say goes through a small server function to Google's Gemini, which answers with one action from a fixed list. He copies you while he waits, and if no answer comes that is all he does. See "Letting Ade understand"
 - `src/shared/clock.ts`, `src/shared/weather.ts` — the time of day follows your own clock until you move it, and one weather is shared by the island and the room. `src/worlds/island-rain.ts` draws the rain. What the children were doing is remembered on your device, so you find them still at it
 - `src/worlds/room-prayer.ts` — when the five prayers are, and when it is late enough to be asleep
 - `src/core/room-sound.ts` — the room's sound, generated apart from two recordings (both CC0): [R30-24-Rain on Roof and Concrete](https://freesound.org/people/craigsmith/sounds/486270/) by craigsmith, filtered and looped, and [The Adhan - Muslim Call to Prayer](https://commons.wikimedia.org/wiki/File:The_Adhan_-_Muslim_Call_to_Prayer_-_Aaqib_Azeez.mp3) recited by Aaqib Azeez, filtered but not cut
@@ -90,6 +91,18 @@ Pushing to `main` on GitHub puts the site live: Vercel builds it and serves it a
 - `src/ui/hints.ts`, `src/ui/controls.ts` — short tips that stop once you know them, and the corner buttons
 - `src/worlds/test-world.ts` — minimal validation world
 - `src/ui/overlay.ts` — tracker/FPS diagnostics overlay
+
+## Letting Ade understand
+
+It is off on the public site. To use it on your own computer, copy `.env.example` to `.env.local`, put a Gemini key in it, and run `pnpm dev`. Then tap Ade's ear and choose "Let him understand". `/voice-test.html` counts how often he gets it right with your voice.
+
+Before turning it on for the public:
+
+- **Not with Gemini.** [Google's terms](https://ai.google.dev/gemini-api/terms) don't allow it in anything people under 18 are likely to use, paid or not. Replace `askGemini` in `api/understand.ts`, the only place that knows about Gemini.
+- Change the words in `src/ui/voice-choice.ts` to say who gets the recording and what they do with it.
+- Add a rate limit for `/api/understand` in Vercel's firewall. The limits in the function are kept separately by each copy of it.
+- Set a spending limit with whoever provides the AI.
+- Then set the key and `ADE_UNDERSTANDS=1` in Vercel, and deploy.
 
 ## Projection Model
 
