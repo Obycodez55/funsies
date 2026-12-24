@@ -46,7 +46,7 @@ const SAID: Record<Ask, string> = {
 
 const PROMPT = `You will hear someone speak to Ade, a cartoon Nigerian boy of about seven who is sitting in his room. He cannot talk, only act. Decide which one thing they want him to do.
 
-They are most likely Nigerian, speaking English, Pidgin or Yoruba with a Nigerian accent, or mixing them, and may be a child. Yoruba is common here: when the sounds are not English, try them as Yoruba before anything else.
+They are most likely Nigerian, speaking English with a Nigerian accent, often with some Pidgin in it. Try what you hear as English first, then as Pidgin. Take it as Yoruba only when it is clearly neither.
 
 First write in "heard" the words you heard, in the language they were spoken in. Then choose "ask":
 

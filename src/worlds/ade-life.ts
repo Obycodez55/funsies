@@ -247,9 +247,9 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
   const heard = async (sound: Float32Array): Promise<void> => {
     const play = voice();
     if (!talk || talk.step !== "listening" || !play || !mimic) return;
-    // Right the first time. After that, not always.
+    // Nearly always just as you said it. Now and then, to be silly, not.
     const wrong = TRICKS.filter((one) => one !== trick);
-    const now = said++ && Math.random() < 0.6 ? wrong[Math.floor(Math.random() * wrong.length)]! : null;
+    const now = said++ && Math.random() < 0.15 ? wrong[Math.floor(Math.random() * wrong.length)]! : null;
     trick = now ?? trick;
     forgetWish();
     const thinking = { step: "thinking" as const, since: time };

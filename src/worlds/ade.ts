@@ -290,6 +290,10 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
   let jitterIn = 0;
   /** Where the head has settled, which the eyes leave long before it follows. */
   const settled = { yaw: 0, pitch: 0, wait: 0 };
+  /** How far the line of your hand passes from the middle of his head and from an ear, in head-sized units. */
+  const hand = { head: Infinity, ear: Infinity };
+  /** How still he holds his head for a hand that has come close: he'd only turn his ear away by following it. */
+  let still = 0;
   let peer: Vector3 | null = null;
   let watch: Vector3 | null = null;
   let sights: readonly Vector3[] = [];
@@ -1318,8 +1322,8 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
   spot("nose", head, v(0, -0.85, 3.25), 0.72);
   spot("head", head, v(0, 0.2, 0), 3.35);
   spot("head", head, v(0, -1.4, 0.8), 2.35);
-  spot("ear", head, v(3.4, -0.1, -0.2), 0.85);
-  spot("ear", head, v(-3.4, -0.1, -0.2), 0.85);
+  const EARS = [v(3.4, -0.1, -0.2), v(-3.4, -0.1, -0.2)] as const;
+  for (const ear of EARS) spot("ear", head, ear, 1.35);
   spot(hers ? "head" : "cap", cap, v(0.3, 3.4, -0.4), 2.95);
   onBone("tummy", "spine", [0, 2.75, 0.5], 1.95);
   onBone("chest", "chest", [0, 5.1, 0], 1.95);
@@ -1338,6 +1342,7 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
   let gigglesFor = 0;
   let feetPokes = 0;
 
+  const MIDDLE = v(0, 0, 0);
   let warmth = 0;
   /** How long something of yours has had their attention. It wears off, and comes back. */
   let noticing = 0;
@@ -1416,7 +1421,17 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       sleepy = amount;
     },
 
-    /** What a line of sight meets first. His nose is small, so it is easier to touch than it looks. */
+    /** Where your hand is pointing, or null when there is no hand. */
+    handAt(from: Vector3, way: Vector3 | null): void {
+      const off = (at: Vector3): number => {
+        head.localToWorld(scratch.copy(at)).sub(from);
+        return Math.sqrt(Math.max(scratch.lengthSq() - scratch.dot(way!) ** 2, 0)) / scale;
+      };
+      hand.head = way ? off(MIDDLE) : Infinity;
+      hand.ear = way ? Math.min(off(EARS[0]), off(EARS[1])) : Infinity;
+    },
+
+    /** What a line of sight meets first. His nose and ears are small, so they are easier to touch than they look. */
     hit(from: Vector3, way: Vector3): { part: Part; at: Vector3 } | null {
       // Nobody bothers them while they pray or read the Qur'an.
       if (quiet() || !root.visible) return null;
@@ -1429,7 +1444,7 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
         const off = scratch.lengthSq() - near * near;
         const r = size * scale;
         if (near < 0 || off > r * r) continue;
-        const t = near - Math.sqrt(r * r - off) - (part === "nose" ? 1.2 : part.startsWith("hand") ? 0.4 : 0);
+        const t = near - Math.sqrt(r * r - off) - (part === "nose" || part === "ear" ? 1.2 : part.startsWith("hand") ? 0.4 : 0);
         if (t >= best) continue;
         best = t;
         found = { part, at: from.clone().addScaledVector(way, t) };
@@ -1555,11 +1570,13 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       }
 
       // A hand on his head is better than anything.
+      still += ((hand.head < (still > 0.5 ? 9 : 7.5) ? 1 : 0) - still) * (1 - Math.exp(-dt / 0.08));
+      const listening = still * smooth(3, 1.6, hand.ear);
       const bliss = smooth(0.15, 0.8, petted) * (act === "nose" || act === "sulk" ? 0.2 : 1);
       if (bliss > 0) {
         const s = clamp(petSide / 2.5, -1, 1);
         happy = Math.max(happy, bliss);
-        pose.headZ += -0.24 * s * bliss + 0.05 * Math.sin(time * 2.4) * bliss;
+        pose.headZ += (-0.24 * s + 0.05 * Math.sin(time * 2.4)) * bliss * (1 - listening);
         pose.headX += -0.10 * bliss;
         pose.sway += 0.08 * s * bliss;
         pose.smile = Math.max(pose.smile, 0.5 + 0.55 * bliss);
@@ -1615,6 +1632,8 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       seen.lerp(target, 1 - Math.exp(-dt / (gap > 0.25 ? 0.022 : 0.045)));
 
       const way = target.clone().sub(scratch);
+      // With your hand right by his head he keeps his face to you, and only his eyes go to it.
+      if (still > 0.5 && !quiet()) way.copy(you).sub(scratch);
       const yaw = wrap(Math.atan2(way.x, way.z) - state.turn.x);
       const pitch = -Math.atan2(way.y, Math.hypot(way.x, way.z));
       // The head comes after, and only for what the eyes can't manage comfortably by themselves.

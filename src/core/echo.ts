@@ -8,7 +8,7 @@ import { type Beat, make, type Speaker, type Trick, type Voice, type VoiceReply,
 
 const LONGEST_SECONDS = 8;
 /** This long a silence means you have finished. */
-const PAUSE_SECONDS = 0.7;
+const PAUSE_SECONDS = 0.55;
 /** Kept from before you were loud enough to notice, so the first letter isn't lost. */
 const BEFORE_SECONDS = 0.25;
 

@@ -622,6 +622,7 @@ export const createRoom = (): RoomWorld => {
     over = met?.what ?? null;
     // What your hand is over, or else the air in front of him.
     noticed = hand && (Math.hypot(hand.stepX, hand.stepY) > 0.0006 || g.holding) ? 2.6 : noticed - dt;
+    ade.handAt(eye, hand ? aim(hand.x, hand.y) : null);
     if (hand) {
       const way = aim(hand.x, hand.y);
       const far = met ? 0 : (SEAT.z + 5.5 - eye.z) / Math.min(way.z, -0.1);
@@ -685,7 +686,7 @@ export const createRoom = (): RoomWorld => {
         if (grip.took && isToy(grip.what)) {
           const near = ade.hit(eye, aim(lastHand.x, lastHand.y));
           life!.given(grip.what, near?.part ?? null, spare.set(clamp(pace.x, -70, 70), clamp(pace.y, -40, 75), -6 - 0.35 * Math.max(pace.y, 0)));
-        } else if ((isToy(grip.what) || grip.what === "ear" || grip.what === "cap" || grip.what === "lantern") && grip.moved < 0.035 && time - touchedAt > 0.4) {
+        } else if ((isToy(grip.what) || grip.what === "ear" || grip.what === "cap" || grip.what === "lantern") && grip.moved < (grip.what === "ear" ? 0.09 : 0.035) && time - touchedAt > 0.4) {
           touchedAt = time;
           touch(grip.what, lampAt);
         }

@@ -1,14 +1,11 @@
 /** What is done to a voice: made into one of theirs, its tune picked out, or packed up small. Slow work, so it is done beside the page. */
 
 /**
- * How high each of them talks, whoever they are copying; how much smaller their
- * mouths are than a grown man's, which moves the vowels, so too much of it and
- * the words are lost; and how quickly they say it.
+ * How much higher and smaller they sound than whoever they are copying. The tune
+ * and the size of the mouth move together, as they do when a tape runs fast, but
+ * it is still said at your speed. That is the whole trick: it stays your voice.
  */
-const VOICES = {
-  ade: { high: 340, mouth: 1.36, quick: 0.86 },
-  ajoke: { high: 430, mouth: 1.46, quick: 0.88 },
-} as const;
+const VOICES = { ade: 1.6, ajoke: 2 } as const;
 export type Speaker = keyof typeof VOICES;
 const WAV_RATE = 16_000;
 
@@ -92,165 +89,156 @@ const lull = (sound: Float32Array, rate: number, from: number, to: number): numb
   return best;
 };
 
-/** Every small piece of a voice: where each beat of it falls, and how long until the next. Zero where it only hisses. */
-const beatsOf = (sound: Float32Array, rate: number): { at: number[]; long: number[]; usual: number } => {
-  const hop = Math.floor(rate * 0.008);
-  const wide = Math.floor(rate * 0.030);
+/**
+ * The same sound lasting longer or shorter, at the same height. Overlapping
+ * pieces are laid down one after another, each taken from wherever nearby best
+ * carries on from the last, so the waves run into each other without a join.
+ * `stretch` says how many times longer at each point of the way, and `at` is
+ * where in the sound each moment of the result came from.
+ */
+const stretched = (sound: Float32Array, rate: number, stretch: (k: number) => number): { made: Float32Array; at: (i: number) => number } => {
+  const hop = Math.round(rate * 0.014);
+  const wide = hop * 2;
+  const reach = Math.round(rate * 0.0085);
   const thin = Math.max(1, Math.round(rate / 12_000));
-  const [least, most] = [Math.floor(rate / 480), Math.floor(rate / 70)];
-  const periods: number[] = [];
-  let peak = 0;
-  for (let i = 0; i < sound.length; i += 3) peak = Math.max(peak, Math.abs(sound[i]!));
-  for (let at = 0; at < sound.length; at += hop) {
-    const from = Math.max(at - (wide >> 1), 0);
-    let here = 0;
-    for (let i = 0; i < wide; i += thin) here += (sound[from + i] ?? 0) ** 2;
-    let best = 0;
-    let score = 0;
-    if (here * thin > wide * (peak * 0.02) ** 2) {
-      for (let lag = least; lag < most; lag += thin) {
-        let match = 0;
-        let size = 1e-9;
-        for (let i = 0; i < wide; i += thin) {
-          const later = sound[from + i + lag] ?? 0;
-          match += (sound[from + i] ?? 0) * later;
-          size += later * later;
-        }
-        const fit = match / Math.sqrt(size * here + 1e-12);
-        if (fit > score * 1.06) [score, best] = [fit, lag];
+  const starts: number[] = [];
+  for (let from = 0; from < sound.length; from += hop / stretch(from / sound.length)) starts.push(from);
+  const made = new Float32Array((starts.length + 1) * hop);
+  const fade = Float32Array.from({ length: wide }, (_, i) => 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / hop));
+  /** How well what is at `spot` would carry on from `next`. */
+  const fit = (next: number, spot: number, every: number): number => {
+    let match = 0;
+    let size = 1e-6;
+    for (let i = 0; i < wide; i += every) {
+      const one = sound[spot + i] ?? 0;
+      match += one * (sound[next + i] ?? 0);
+      size += one * one;
+    }
+    return match / Math.sqrt(size);
+  };
+  let last = -hop;
+  starts.forEach((start, n) => {
+    const next = last + hop;
+    const aim = Math.round(start);
+    let best = aim;
+    if (n && Math.abs(next - aim) <= reach) best = next;
+    else if (n) {
+      let most = -Infinity;
+      for (let spot = aim - reach; spot <= aim + reach; spot += thin) {
+        const score = fit(next, spot, thin);
+        if (score > most) [most, best] = [score, spot];
+      }
+      // Then to the very sample.
+      const about = best;
+      for (let spot = about - thin + 1; spot < about + thin; spot++) {
+        const score = fit(next, spot, 2);
+        if (score > most) [most, best] = [score, spot];
       }
     }
-    periods.push(score > 0.55 ? best : 0);
-  }
-  const voiced = periods.filter((n) => n > 0).sort((a, b) => a - b);
-  const usual = voiced[voiced.length >> 1] ?? rate / 160;
-  // One wild guess among steady ones is a mistake.
-  const steady = periods.map((n, i) => {
-    if (n && (n > usual * 1.9 || n < usual * 0.53)) return 0;
-    const near = [periods[i - 1] ?? 0, n, periods[i + 1] ?? 0].sort((a, b) => a - b);
-    return near[1]!;
-  });
-  const at: number[] = [];
-  const long: number[] = [];
-  let spot = 0;
-  while (spot < sound.length) {
-    const period = steady[Math.min(Math.round(spot / hop), steady.length - 1)] ?? 0;
-    if (!period) {
-      at.push(spot);
-      long.push(0);
-      spot += Math.floor(rate * 0.005);
-      continue;
+    for (let i = 0; i < wide; i++) {
+      // Nothing comes before the first piece, so it starts at full strength.
+      made[n * hop + i]! += (sound[best + i] ?? 0) * (n || i >= hop ? fade[i]! : 1);
     }
-    // Each piece is centred on the loudest moment of its beat, so that they line up.
-    let top = spot;
-    const reach = long.at(-1) ? period * 0.2 : period * 0.5;
-    for (let i = Math.max(Math.floor(spot - reach), 0); i < spot + reach; i++) if ((sound[i] ?? 0) > (sound[top] ?? 0)) top = i;
-    if (at.length && top <= at.at(-1)!) top = spot;
-    at.push(top);
-    long.push(period);
-    spot = top + period;
-  }
-  return { at, long, usual };
+    last = best;
+  });
+  return { made, at: (i) => starts[Math.min(Math.floor(i / hop), starts.length - 1)]! };
 };
 
-/** What you said, as one of them says it: high, bouncing, the same loudness however quietly you spoke, and not always right. */
-export const chipmunk = (sound: Float32Array, sampleRate: number, who: Speaker = "ade", trick: Trick | null = null): Voice => {
-  const { high: aim, mouth, quick } = VOICES[who];
-  const whole = sound.length;
-  const beats = beatsOf(sound, sampleRate);
-  // The same height whoever you are, and less of a change to a voice that is already small.
-  const raise = Math.min(Math.max((aim * beats.usual) / sampleRate, 1.35), 3.2);
-  const small = 1 + (mouth - 1) * Math.min(Math.max(1.35 - sampleRate / beats.usual / 420, 0.55), 1.1);
+/** How much each neighbour counts towards the sound between two samples, by how far off it is: 8 steps out, 256 points a step. */
+const NEAR = Float32Array.from({ length: 8 * 256 + 2 }, (_, i) => {
+  const d = (Math.PI * i) / 256;
+  return i > 8 * 256 ? 0 : (i ? Math.sin(d) / d : 1) * (0.5 + 0.5 * Math.cos(d / 8));
+});
+/** What the sound is between two samples, leaving out whatever is too high to survive being played `speed` times faster. */
+const between = (sound: Float32Array, x: number, speed: number): number => {
+  const keep = Math.min(0.94 / speed, 1);
+  const half = 8 / keep;
+  let sum = 0;
+  let all = 0;
+  for (let i = Math.ceil(x - half); i <= x + half; i++) {
+    const w = NEAR[Math.round(Math.abs(x - i) * keep * 256)]!;
+    sum += w * (sound[i] ?? 0);
+    all += w;
+  }
+  return sum / all;
+};
 
-  const out = new Float32Array(Math.ceil(whole * 2.9 + sampleRate * 4));
-  const weight = new Float32Array(out.length);
+/** What you said, as one of them says it: yours, but high and small, and just as loud however quietly you spoke. With a trick, not quite right. */
+export const chipmunk = (sound: Float32Array, sampleRate: number, who: Speaker = "ade", trick: Trick | null = null, up: number = VOICES[who]): Voice => {
+  const whole = sound.length;
+  const out = new Float32Array(Math.ceil(whole * 4.2 + sampleRate * 4));
   const noises: Voice["noises"] = [];
   let end = 0;
   /** Says part of it, `high` telling how much higher than usual at each point of the way, and `fast` how much quicker. */
-  const say = (a: number, b: number, high: (k: number, t: number) => number, fast: (k: number) => number = () => 1, size = 1): void => {
+  const say = (a: number, b: number, high: (k: number, t: number) => number = () => 1, fast: (k: number) => number = () => 1): void => {
+    const part = sound.subarray(Math.floor(a), Math.floor(b));
+    if (!part.length) return;
+    // Made longer by as much as playing it higher will shorten it. The wobble is too small to allow for.
+    const { made, at } = stretched(part, sampleRate, (k) => (up * high(k, 0)) / fast(k));
     const began = end;
-    let near = 0;
-    let to = end;
-    let from = a;
-    while (from < b && to < out.length - sampleRate * 0.05) {
-      while (near + 1 < beats.at.length && Math.abs(beats.at[near + 1]! - from) <= Math.abs(beats.at[near]! - from)) near++;
-      const k = (from - a) / (b - a);
-      const period = beats.long[near]!;
-      const middle = period ? beats.at[near]! : from;
-      const half = (period || sampleRate * 0.006) / (small * size);
-      const gap = period ? period / (raise * high(k, (to - began) / sampleRate)) : half * 0.5;
-      for (let i = Math.ceil(-half); i < half; i++) {
-        const o = Math.floor(to) + i;
-        if (o < began || o >= out.length) continue;
-        const x = middle + (o - to) * small * size;
-        const j = Math.floor(x);
-        const w = 0.5 + 0.5 * Math.cos((Math.PI * i) / half);
-        out[o]! += w * ((sound[j] ?? 0) * (1 - x + j) + (sound[j + 1] ?? 0) * (x - j));
-        weight[o]! += w;
-      }
-      to += gap;
-      from += gap * quick * fast(k);
+    const soft = Math.round(sampleRate * 0.006);
+    for (let x = 0; x < made.length - 1 && end < out.length; end++) {
+      const speed = up * high(at(x) / part.length, (end - began) / sampleRate);
+      const near = Math.min((end - began) / soft, (made.length - 1 - x) / speed / soft, 1);
+      out[end] = between(made, x, speed) * near;
+      x += speed;
     }
-    end = Math.min(Math.floor(to), out.length);
   };
   const pause = (seconds: number): void => void (end = Math.min(end + Math.floor(seconds * sampleRate), out.length));
-  /** Up and down as he goes, with a squeak at the end. */
-  const bounce = (k: number, t: number): number => 1 + 0.055 * Math.sin(t * 13) + 0.14 * Math.max(k - 0.84, 0) / 0.16;
   const short = whole < sampleRate * 0.7;
 
   if (trick === "again") {
     // The last word over again, more and more delighted with it.
     const word = short ? 0 : lull(sound, sampleRate, whole * 0.55, whole * 0.86);
-    say(0, whole, bounce);
-    for (const up of [1.12, 1.28, 1.5]) {
+    say(0, whole);
+    for (const more of [1.08, 1.18, 1.3]) {
       pause(0.10);
-      say(word, whole, (k, t) => up * bounce(k, t));
+      say(word, whole, () => more);
     }
   } else if (trick === "faster") {
-    say(0, whole, (k, t) => (0.9 + 0.5 * k * k) * bounce(k, t), (k) => 0.95 + 0.95 * k * k);
+    say(0, whole, (k) => 0.95 + 0.35 * k * k, (k) => 1 + 0.9 * k * k);
     pause(0.12);
     noises.push({ at: end / sampleRate, what: "gasp" });
     pause(0.4);
   } else if (trick === "giggles") {
     // Halfway through, he can't.
     const half = lull(sound, sampleRate, whole * 0.35, whole * 0.65);
-    say(0, half, (k, t) => bounce(k, t) + 0.12 * k * Math.sin(t * 44));
+    say(0, half, (k, t) => 1 + 0.08 * k * Math.sin(t * 40));
     noises.push({ at: end / sampleRate, what: "laugh" });
     pause(1.25);
-    say(half, whole, (k, t) => bounce(k, t) + 0.14 * Math.sin(t * 47));
+    say(half, whole, (_, t) => 1 + 0.09 * Math.sin(t * 42));
     noises.push({ at: end / sampleRate, what: "laugh" });
     pause(1.0);
   } else if (trick === "hiccup") {
     let at = 0;
     for (const [near, far] of [[0.22, 0.42], [0.58, 0.80]] as const) {
       const stop = lull(sound, sampleRate, whole * near, whole * far);
-      say(at, stop, bounce);
+      say(at, stop);
       noises.push({ at: end / sampleRate + 0.03, what: "hiccup" });
       pause(0.42);
       at = stop;
     }
-    say(at, whole, bounce);
+    say(at, whole);
   } else if (trick === "giant") {
     // It comes out in somebody else's voice altogether. He tries again.
-    say(0, short ? whole : lull(sound, sampleRate, whole * 0.25, whole * 0.5), (k) => 0.36 - 0.06 * k, () => 0.85, 0.58);
+    say(0, short ? whole : lull(sound, sampleRate, whole * 0.25, whole * 0.5), (k) => (0.72 - 0.08 * k) / up, () => 0.85);
     pause(0.15);
     noises.push({ at: end / sampleRate, what: "gasp" });
     pause(0.55);
-    say(0, whole, (k, t) => 1.06 * bounce(k, t));
-  } else say(0, whole, who === "ajoke" ? (k, t) => bounce(k, t) + 0.10 * k : bounce);
+    say(0, whole);
+  } else say(0, whole);
 
-  // Pieces overlap more in some places than others. Then the quiet letters are brought up to meet the loud ones.
+  // Quiet words are brought up to meet the loud ones, slowly enough that it can't be heard happening.
   let peak = 0;
-  for (let i = 0; i < end; i++) {
-    out[i]! /= Math.max(weight[i]!, 0.35);
-    peak = Math.max(peak, Math.abs(out[i]!));
-  }
+  for (let i = 0; i < end; i++) peak = Math.max(peak, Math.abs(out[i]!));
+  const [quick, slow] = [1 - Math.exp(-1 / (sampleRate * 0.012)), 1 - Math.exp(-1 / (sampleRate * 0.18))];
+  const scale = 1 / Math.max(peak, 0.02);
   let loud = 0;
   let after = 0;
   for (let i = 0; i < end; i++) {
-    const now = Math.abs(out[i]!) / Math.max(peak, 0.02);
-    loud += (now - loud) * (now > loud ? 0.02 : 0.0006);
-    out[i]! *= Math.min(Math.pow(Math.max(loud, 0.03), -0.4), 3);
+    const now = Math.abs(out[i]! * scale);
+    loud += (now - loud) * (now > loud ? quick : slow);
+    out[i]! *= Math.max(loud, 0.08) ** -0.35;
     after = Math.max(after, Math.abs(out[i]!));
   }
   for (let i = 0; i < end; i++) out[i]! *= 0.8 / Math.max(after, 0.02);
