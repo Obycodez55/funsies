@@ -44,6 +44,7 @@ const SAID: Record<Ask, string> = {
   dark: "pa iná, off the light, quench the light",
   goat: "ewúrẹ́, òbúkọ, that goat again, who chop the paper",
   danfo: "ọkọ̀, mọ́tò, enter bus, no shaking, pim pim",
+  nepa: "up NEPA!, up nepa, NEPA don bring light, light don come, iná ti dé",
   secret: "wetin I go do now, wetin remain, anything dey hide, what is that paper",
 };
 

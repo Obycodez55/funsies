@@ -20,6 +20,10 @@ import type { Thing, Things } from "./room-things";
 export type Animal = "bird" | "octopus" | "whale" | "saturn" | "hers";
 type Playing = ReturnType<typeof createRoomVoice>;
 
+/** How loud you have to be to count as cheering, 0 to 1. */
+const LOUD = 0.3;
+/** His own is over by then, so it can't be that. */
+const HIS_SHOUT = 1.7;
 /** Give up listening after this long with nothing said. */
 const PATIENCE_SECONDS = 25;
 /** Left alone this long, he finds something to do. */
@@ -35,7 +39,7 @@ const TWELFTH = 0.145;
 const KIND: Record<Animal, number> = { bird: 1, octopus: 2, whale: 3, saturn: 4, hers: 5 };
 
 /** What Ade does with himself: what he is given, what he hears, and what he gets up to when you leave him be. */
-export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; secret: () => Vector3 | null }, voice: () => Playing | null) => {
+export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; nepa: () => void; secret: () => Vector3 | null }, voice: () => Playing | null) => {
   const { feet, stool, prayer, quran, sister, bedding } = home;
   const later: Array<{ at: number; run: () => void }> = [];
   let time = 0;
@@ -99,6 +103,16 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
   const disturbed = (): boolean => {
     if (bed === "in") ade.poke("chest", ade.root.position);
     return bed === "in";
+  };
+  /** Whether you have cheered with them this time. */
+  let joined = false;
+  const join = (): boolean => {
+    if (joined || ade.act !== "cheer" || ade.since < 0.5) return false;
+    joined = true;
+    ade.start("cheer", "R", 1.7);
+    sister.cheer();
+    after(3.9, () => ade.act === "idle" && !talk && ade.start("offer"));
+    return true;
   };
   const putDown = (): void => {
     if (!held) return;
@@ -240,6 +254,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       ade.start("giggle");
       home.honk();
     },
+    nepa: () => home.nepa(),
     secret: () => {
       glance = home.secret();
       if (!glance) return ade.start("proud");
@@ -556,7 +571,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
 
   sister.join({
     ...home, things,
-    free: () => !feet.busy && !ade.quiet && rite === null && !talk && held === null && ["idle", "hello", "look", "gaze", "clap", "shrug", "kufi", "giggle", "wow"].includes(ade.act),
+    free: () => !feet.busy && !ade.quiet && rite === null && !talk && held === null && ["idle", "hello", "look", "gaze", "clap", "shrug", "kufi", "giggle", "wow", "cheer"].includes(ade.act),
     lit: () => lamp > 0.4 && !animal,
     cast: () => show("hers"),
     eaten: () => {
@@ -585,18 +600,22 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       return null;
     },
     /** The electricity came back, or went. */
-    power(on: boolean): void {
-      if (occupied() || ade.act === "sulk" || ade.act === "sleep" || talk) return;
+    power(on: boolean): boolean {
+      if (occupied() || ade.act === "sulk" || ade.act === "sleep" || (talk && !(on && ["listening", "doing"].includes(talk.step)))) return false;
       if (on) {
+        // If he was listening he still is, and he'd like you to join in.
+        if (talk) talk = { step: "doing", since: time };
         putDown();
-        ade.start("clap");
-        voice()?.say("laugh", 0.8);
-        after(2.6, () => ade.act === "clap" && ade.rest());
+        joined = false;
+        ade.start("cheer");
       } else {
         voice()?.say("huff", 0.8);
         if (ade.act === "idle") ade.start("shrug");
       }
+      return true;
     },
+    /** You cheered too, or poked someone who was cheering. True if that made it louder. */
+    join,
     /** How you find him. */
     find(how: "praying" | "reading" | "teaching" | "book" | "drum" | "idle" | "asleep" | "abed", hour: number, into = 3 + 9 * Math.random()): void {
       later.length = 0;
@@ -723,6 +742,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
       }
 
       if (ear) ear.deaf = talk?.step !== "listening";
+      if (talk?.step === "doing" && ade.act === "cheer" && ade.since > HIS_SHOUT && (ear?.loud ?? 0) > LOUD) join();
       if (talk) {
         const { step } = talk;
         if (ear?.speaking) talk.since = time;

@@ -5,6 +5,7 @@ import { createCalls, type Calls } from "../core/calls";
 import { createSeaEngine, type From } from "../core/sea-sound";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { drawn } from "../shared/drawn";
+import { find } from "../shared/finds";
 import { clamp, lerp, smooth } from "../shared/math";
 import { defaultGradeProfile } from "../shared/postfx";
 import type { AppContext, ViewportSize } from "../shared/types";
@@ -14,7 +15,7 @@ import { createAloft } from "./sea-aloft";
 import { createFish } from "./fish";
 import { createOctopus, OCTOPUS_AT } from "./octopus";
 import { createSeaHours } from "./sea-hours";
-import { createSeaLand } from "./sea-land";
+import { createSeaLand, DANFO_AT, meetsDanfo } from "./sea-land";
 import { createBeams, createOpenWater, createSnow, createStirs, STIRS, TOP } from "./sea-look";
 import { NOISE_MAP } from "./space-look";
 import { createThief, type Loot } from "./thief";
@@ -107,6 +108,8 @@ export const createSeaWorld = () => {
   let stirSide = 0;
   let flicker = 1;
   let flickerIn = 3;
+  /** Seconds left of flashing its lamp. */
+  let honked = 0;
   const spin = new Quaternion();
   const angles = new Euler();
   const [away, way, spot] = [new Vector3(), new Vector3(), new Vector3()];
@@ -312,6 +315,14 @@ export const createSeaWorld = () => {
         flicker = low ? 0.12 + 0.25 * Math.random() : 1;
         flickerIn = low ? 0.05 + 0.12 * Math.random() : Math.random() < 0.5 ? 0.08 : 2.5 + 6 * Math.random();
       }
+      honked = Math.max(honked - dt, 0);
+      const trip = made.fish.bus.take();
+      if (trip && !whale.here) calls?.playing?.horn(from(DANFO_AT).side, 0.45);
+      if (trip) honked = 0.5;
+      // Full, it is steady for once.
+      if (made.fish.bus.full) flicker = 1.25;
+      if (honked > 0) flicker = Math.sin(honked * 34) > 0 ? 1.9 : 0.1;
+      else if (flicker > 1.3) flicker = 1;
       lamp.value += (flicker * (0.45 + 0.75 * night) - lamp.value) * (1 - Math.exp(-dt / 0.03));
 
       voice?.playing?.update(dt, { under: smooth(0, 0.5, under), rush: sound.rush, stir: Math.min(stirring, 1), side: stirSide, whale: whale.near, whaleSide: from(whale.eyeAt).side });
@@ -391,13 +402,14 @@ export const createSeaWorld = () => {
       wanted.zoom = clamp(zoom, 1, CLOSEST);
     },
     /** What is there: the bright surface, a jellyfish, or only water. */
-    over(x: number, y: number): "surface" | "jelly" | "octopus" | "whale" | "water" {
+    over(x: number, y: number): "surface" | "jelly" | "octopus" | "whale" | "danfo" | "water" {
       if (!ctx || !made) return "water";
       const toward = look(x, y).clone();
       if (made.octopus.find(eye, toward)) return "octopus";
       const found = this.find(x, y);
       if (found?.jelly) return "jelly";
       if (made.whale.find(eye, toward)) return "whale";
+      if (meetsDanfo(eye, toward)) return "danfo";
       if (found) return "jelly";
       return toward.y > 0.05 && (TOP - eye.y) / toward.y < 190 ? "surface" : "water";
     },
@@ -426,6 +438,10 @@ export const createSeaWorld = () => {
         this.pet(x, y);
         return "octopus";
       }
+      if (kind === "danfo") {
+        this.honk();
+        return "water";
+      }
       // Whatever you touch, the little ones by your hand are off.
       if (made) made.fish.scatter(onGlass(x, y, place), 13);
       if (kind === "whale") {
@@ -441,6 +457,15 @@ export const createSeaWorld = () => {
         news = made.jellies.map((jelly, i) => ({ jelly, from: found.at, in: jelly.body.distanceTo(found.at) / NEWS_SPEED, which: i * 2 }));
       } else stirAt(reachTo(x, y), 1);
       return "water";
+    },
+    /** All aboard. With something that large about, only its lamp answers. */
+    honk(): void {
+      if (!made) return;
+      honked = 1.1;
+      if (made.whale.here) return;
+      calls?.playing?.horn(from(DANFO_AT).side, 0.6);
+      made.fish.board();
+      find("sea-danfo");
     },
     pet(x: number, y: number): void {
       const at = made?.octopus.find(eye, look(x, y));

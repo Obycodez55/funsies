@@ -114,7 +114,10 @@ const CLOUDS = /* glsl */ `
       float n = fbm(vec3(p * 0.62 + uTime * vec2(0.022, 0.008), uTime * 0.012));
       vec3 lid = mix(uShade * 0.9, mix(uCloud, uMid, 0.45), smoothstep(0.25, 0.72, n));
       vec3 low = mix(lid, air(d), 0.85 * exp(-up * 11.0));
-      float sheet = noise3(vec3(turn * 7.0 + up * 3.0 + uTime * 0.03, up * 1.5, uTime * 0.05));
+      vec3 hung = vec3(turn * 7.0 + up * 3.0 + uTime * 0.03, up * 1.5, uTime * 0.05);
+      float sheet = noise3(hung), join = 0.5 * smoothstep(2.75, 3.14159, abs(turn));
+      // The far ends of the circle are blended, or they meet in a hard line.
+      if (join > 0.0) sheet = mix(sheet, noise3(hung - vec3(sign(turn) * 6.28319 * 7.0, 0.0, 0.0)), join);
       low *= 1.0 - 0.34 * smoothstep(0.42, 0.72, sheet) * exp(-up * 5.0) * smoothstep(0.0, 0.03, up);
       color = mix(color, low, smoothstep(0.0, 0.97, uRain));
     }

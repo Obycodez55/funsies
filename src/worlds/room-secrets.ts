@@ -74,10 +74,55 @@ const SHEETS: ReadonlyArray<{ of: Secret; bitten?: boolean; hint: Stroke[]; done
       [YELLOW, [[-1.3, -1.1], [0, -1.18], [1.3, -1.1]]],
     ],
   },
+  {
+    of: "washing",
+    hint: [[GREY, [[-1.25, 0.5], [-0.4, 0.3], [0.4, 0.3], [1.25, 0.5]]], [BLUE, [[-0.8, 0.95], [-0.88, 0.75]]], [BLUE, [[-0.1, 1.0], [-0.18, 0.8]]], [BLUE, [[0.7, 0.95], [0.62, 0.75]]]],
+    done: [
+      [GREY, [[-1.3, 0.55], [-0.4, 0.35], [0.4, 0.35], [1.3, 0.55]]],
+      [RED, [[-0.95, 0.42], [-0.95, -0.3], [-0.35, -0.35], [-0.35, 0.34]]], [YELLOW, [[0.35, 0.34], [0.35, -0.2], [0.95, -0.15], [0.95, 0.45]]],
+      [GREY, [[-1.2, 1.0], [-0.9, 1.25], [-0.5, 1.1], [-0.1, 1.3], [0.3, 1.1], [0.0, 0.92], [-1.2, 1.0]]],
+      ...[-1.0, -0.55, -0.1, 0.35, 0.8].map((x): Stroke => [BLUE, [[x, 0.86], [x - 0.08, 0.66]]]),
+      [BROWN, ringOf(-0.05, -0.55, 0.17)], [BROWN, [[-0.05, -0.72], [-0.05, -1.05], [-0.2, -1.3]]], [BROWN, [[-0.05, -1.05], [0.12, -1.3]]], [BROWN, [[-0.35, -0.62], [-0.05, -0.85], [0.35, -0.5]]],
+    ],
+  },
+  {
+    of: "sea-danfo",
+    hint: [[YELLOW, [[-1.0, -0.8], [-1.0, -0.2], [0.3, -0.2]]], [BLACK, [[-0.95, -0.5], [0.1, -0.5]]], [BLUE, ringOf(0.6, 0.2, 0.12)], [BLUE, ringOf(0.75, 0.65, 0.16)], [BLUE, ringOf(0.55, 1.1, 0.1)]],
+    done: [
+      [YELLOW, [[-1.1, -0.75], [-1.1, 0.2], [0.8, 0.2], [1.1, -0.25], [1.1, -0.75], [-1.1, -0.75]]], [BLACK, [[-1.08, -0.5], [0, -0.53], [1.08, -0.5]]],
+      [BLACK, ringOf(-0.6, -0.85, 0.18)], [BLACK, ringOf(0.6, -0.85, 0.18)],
+      ...[-0.7, -0.1, 0.5].flatMap((x): Stroke[] => [[ORANGE, ringOf(x, -0.12, 0.17, 0.7)], [ORANGE, [[x - 0.17, -0.12], [x - 0.3, -0.02], [x - 0.3, -0.22], [x - 0.17, -0.12]]]]),
+      [BLUE, [[-1.3, 0.95], [-0.9, 1.1], [-0.5, 0.95], [-0.1, 1.1], [0.3, 0.95], [0.7, 1.1], [1.2, 0.95]]], [BLUE, ringOf(0.9, 0.5, 0.1)], [BLUE, ringOf(-0.8, 0.55, 0.12)],
+    ],
+  },
+  {
+    of: "sandal",
+    hint: [[BLACK, ringOf(0, 0.1, 0.5)], [BLACK, ringOf(0, 0.1, 0.38)], [ORANGE, [[-1.2, 0.35], [-0.6, 0.0], [0, -0.12], [0.6, 0.0], [1.2, 0.35]]]],
+    done: [
+      [BLACK, ringOf(-0.4, 0.55, 0.45)], [BLACK, ringOf(-0.4, 0.55, 0.32)], [BLACK, ringOf(-0.4, 0.55, 0.18)], [ORANGE, [[-1.3, 0.8], [-0.8, 0.45], [-0.4, 0.33], [0.1, 0.45], [0.55, 0.8]]],
+      [BLUE, [[0.2, 0.1], [0.35, -0.1]]], [BLUE, [[0.45, 0.25], [0.65, 0.05]]],
+      [GREY, ringOf(0.45, -0.7, 0.62, 0.55)], [BLUE, [[0.15, -0.95], [0.6, -0.68], [0.25, -0.42]]], [BLUE, [[0.6, -0.68], [0.85, -0.68]]],
+      ...star(1.05, 1.1), ...star(-1.1, -0.4),
+    ],
+  },
+  {
+    of: "nepa",
+    hint: [[BLACK, [[0, 1.4], [0, 0.6]]], [GREY, ringOf(0, 0.22, 0.34, 1.1)], [GREY, [[-0.12, 0.55], [0.12, 0.55]]]],
+    done: [
+      [BLACK, [[0, 1.45], [0, 1.0]]], [YELLOW, ringOf(0, 0.7, 0.28, 1.1)],
+      ...[-2.6, -2.0, -1.1, -0.5].map((a): Stroke => [YELLOW, [[0.45 * Math.cos(a), 0.7 + 0.45 * Math.sin(a)], [0.7 * Math.cos(a), 0.7 + 0.7 * Math.sin(a)]]]),
+      ...([[-0.62, 1, BLUE], [0.62, 0.78, RED]] as const).flatMap(([x, s, tone]): Stroke[] => [
+        [BROWN, ringOf(x, -0.35 * s - 0.05, 0.2 * s)], [tone, [[x, -0.6 * s], [x, -1.0 * s]]], [tone, [[x - 0.42 * s, 0.05], [x, -0.65 * s], [x + 0.42 * s, 0.05]]],
+        [BROWN, [[x - 0.2 * s, -1.35 * s], [x, -1.0 * s], [x + 0.2 * s, -1.35 * s]]],
+      ]),
+    ],
+  },
   { of: "room-goat", bitten: true, hint: [], done: [...goaty(0.2, -0.4, 0.85), [BLACK, [[-0.55, 0.02], [-0.78, -0.02], [-0.8, -0.32], [-0.56, -0.3], [-0.55, 0.02]]]] },
 ];
 
 const [WIDE, TALL] = [3.0, 3.3];
+/** How big they hang, and how many to a row. */
+const [SCALE, ACROSS] = [0.93, 5];
 /** Hangs from its top edge. */
 const sheetShape = (bitten: boolean): BufferGeometry => {
   const shape = new Shape();
@@ -105,8 +150,8 @@ export const createSecretsWall = (things: ShaderMaterial, say: (what: "paper", s
   const sheets = SHEETS.map(({ of, bitten = false, hint, done }, i) => {
     const mesh = new Mesh<BufferGeometry, ShaderMaterial>(undefined, things);
     const slant = 0.06 * Math.sin(i * 2.1 + 2);
-    mesh.position.set(20.8 + (i % 3) * 4.6 + 0.22 * Math.sin(i * 4), 9.25 - Math.floor(i / 3) * 4.75 + 0.2 * Math.sin(i * 2.7), ROOM.back + 0.12);
-    mesh.scale.setScalar(1.3);
+    mesh.position.set(20.2 + (i % ACROSS) * 2.82 + 0.08 * Math.sin(i * 4), 9.4 - Math.floor(i / ACROSS) * 3.45 + 0.14 * Math.sin(i * 2.7), ROOM.back + 0.12);
+    mesh.scale.setScalar(SCALE);
     mesh.rotation.z = slant;
     mesh.frustumCulled = false;
     mesh.renderOrder = 1;
@@ -149,13 +194,13 @@ export const createSecretsWall = (things: ShaderMaterial, say: (what: "paper", s
     },
     at(of: Secret): Vector3 {
       const { mesh } = sheets.find((one) => one.of === of)!;
-      return middle.copy(mesh.position).setY(mesh.position.y - TALL * 0.65);
+      return middle.copy(mesh.position).setY(mesh.position.y - (TALL * SCALE) / 2);
     },
     /** The sheet you are pointing at. */
     find(eye: Vector3, way: Vector3): { of: Secret; at: Vector3; far: number } | null {
       const far = (ROOM.back - eye.z) / Math.min(way.z, -0.01);
       const [x, y] = [eye.x + way.x * far, eye.y + way.y * far];
-      const met = sheets.find(({ mesh: { position: p } }) => Math.abs(x - p.x) < WIDE * 0.65 && y < p.y && y > p.y - TALL * 1.3);
+      const met = sheets.find(({ mesh: { position: p } }) => Math.abs(x - p.x) < (WIDE * SCALE) / 2 && y < p.y && y > p.y - TALL * SCALE);
       return met ? { of: met.of, at: new Vector3(x, y, ROOM.back), far } : null;
     },
     update(dt: number): void {

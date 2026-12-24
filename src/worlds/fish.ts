@@ -1,7 +1,8 @@
 import { BufferAttribute, BufferGeometry, DoubleSide, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, ShaderMaterial, Vector3 } from "three";
 import { IS_TOUCH } from "../shared/device";
 import { clamp, lerp, smooth, track } from "../shared/math";
-import { DANFO_AT, floorAt } from "./sea-land";
+import { createBus } from "./fish-bus";
+import { DANFO_AT, DANFO_PLACE, floorAt } from "./sea-land";
 import { WATER, WET, type Uniforms } from "./sea-look";
 import { noise } from "./space-look";
 
@@ -197,6 +198,8 @@ export const createFish = (shared: Uniforms) => {
   let hidden = 0;
   let event: "come" | "scatter" | null = null;
   let came = false;
+  const bus = createBus(DANFO_PLACE);
+  const [seat, ahead] = [new Vector3(), new Vector3()];
   const [goal, push, off, middle, face, wander] = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
 
   const scatter = (from: Vector3, within: number): void => {
@@ -205,6 +208,7 @@ export const createFish = (shared: Uniforms) => {
       const far = one.at.distanceTo(from);
       if (far > within || one.fear > 0.5 || one.alarm >= 0) continue;
       // One takes fright from the next.
+      bus.drop(fish.indexOf(one));
       one.alarm = far * 0.012 + Math.random() * 0.05;
       one.from.copy(from);
       hit++;
@@ -218,9 +222,15 @@ export const createFish = (shared: Uniforms) => {
   return {
     root,
     scatter,
+    /** They line up for the danfo. If they are in it already, they all get off. */
+    board(): void {
+      if (bus.running) bus.empty();
+      else bus.call(fish.map(({ size }) => size));
+    },
+    bus,
     /** True while there are some at the glass, or all of them are fleeing. */
     get busy(): boolean {
-      return near > 0.03 || calm > 0.1;
+      return near > 0.03 || calm > 0.1 || bus.running;
     },
     /** How many are with you, 0 to 1. */
     get with(): number {
@@ -245,6 +255,8 @@ export const createFish = (shared: Uniforms) => {
       middle.x += 3.2 * Math.sin(time * 0.31);
       middle.y += 1.6 * Math.sin(time * 0.23 + 1);
       middle.z += 3.0 * Math.cos(time * 0.27);
+      if (hide) bus.empty(true);
+      bus.update(dt);
       let beside = 0;
       let flown = 0;
       for (let i = 0; i < COUNT; i++) {
@@ -258,7 +270,8 @@ export const createFish = (shared: Uniforms) => {
         }
         one.fear *= Math.exp(-dt / 1.1);
         flown = Math.max(flown, one.fear);
-        const comes = trust > 0.22 + 0.70 * one.shy && one.fear < 0.2;
+        const ride = one.fear < 0.2 ? bus.guide(i, at, time, dt, seat, ahead) : null;
+        const comes = !ride && trust > 0.22 + 0.70 * one.shy && one.fear < 0.2;
         one.coming += ((comes ? 1 : 0) - one.coming) * (1 - Math.exp(-dt / (comes ? 0.9 : 0.35)));
         const here = one.coming;
         // Each has its own place in the crowd, and changes its mind about it.
@@ -273,13 +286,14 @@ export const createFish = (shared: Uniforms) => {
           push.set(toward.x + wander.x * out * lerp(1.1, 0.75, bold), toward.y + wander.y * out * lerp(0.8, 0.6, bold), toward.z + lerp(NEAR_GLASS - 2.2 * (wander.z + 0.6) - 5 * one.shy, -1.7, bold));
           goal.lerp(push, here);
         }
+        if (ride) goal.copy(seat);
         push.copy(goal).sub(at);
         const far = push.length();
-        const fast = lerp(4.2, 8.5, here) * (1 + 0.4 * Math.sin(time * 0.8 + one.seed)) + 20 * one.fear;
-        push.multiplyScalar(Math.min(far * 0.9, fast) / (far || 1)).sub(speed).multiplyScalar(1.9);
+        const fast = ride ? 13 : lerp(4.2, 8.5, here) * (1 + 0.4 * Math.sin(time * 0.8 + one.seed)) + 20 * one.fear;
+        push.multiplyScalar(Math.min(far * (ride ? 2.4 : 0.9), fast) / (far || 1)).sub(speed).multiplyScalar(ride ? 6 : 1.9);
         // Not into each other, and roughly the same way.
         for (let j = 0; j < COUNT; j++) {
-          if (j === i) continue;
+          if (j === i || ride) continue;
           const other = fish[j]!;
           off.copy(at).sub(other.at);
           const d2 = off.lengthSq();
@@ -306,6 +320,8 @@ export const createFish = (shared: Uniforms) => {
         if (pace > 34) speed.multiplyScalar(34 / pace);
         at.addScaledVector(speed, dt);
         if (at.z > -0.9) at.z = -0.9;
+        // Packed in tight.
+        if (ride && ride.hold === 1 && at.distanceTo(seat) < 0.6) at.lerp(seat, 1 - Math.exp(-dt / 0.12));
         // Swimming, it looks where it goes. Beside you, it turns to look at you, mostly with one eye.
         off.copy(speed);
         off.y *= 0.6;
@@ -319,6 +335,7 @@ export const createFish = (shared: Uniforms) => {
           face.set(face.x * c + face.z * s, face.y * 0.7, face.z * c - face.x * s).normalize();
           off.lerp(face, looks).normalize();
         }
+        if (ride && ride.hold > 0 && far < 1.2) off.lerp(ahead, ride.hold * 0.9).normalize();
         const turn = way.x * off.z - way.z * off.x;
         way.lerp(off, 1 - Math.exp(-dt / (one.fear > 0.3 ? 0.06 : 0.28))).normalize();
         one.bend = lerp(one.bend, clamp(-turn * 1.1, -0.6, 0.6), 1 - Math.exp(-dt / 0.12));

@@ -11,7 +11,7 @@ export type Side = "R" | "L";
 export type Act =
   | "idle" | "hello" | "nose" | "tummy" | "offer" | "five" | "tickle" | "sulk" | "listen" | "speak"
   | "drum" | "read" | "sleep" | "reach" | "kick" | "header" | "eat" | "bird" | "octopus" | "wow" | "shrug" | "wake" | "gaze" | "kufi" | "pray" | "recite" | "walk" | "clap" | "draw" | "call" | "abed" | "stir"
-  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "dribble";
+  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "dribble" | "cheer";
 
 /** Sounds he wants made: what, and how strongly. */
 export type Say = (what: RoomSound, strong: number, high?: number) => void;
@@ -1270,6 +1270,26 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       for (const s of ["R", "L"] as const) place(s, [3.5, 2.6, 1.5], [0.2, -0.3, 1], [-0.6, -0.7, 0], 0.4, [1, -0.1, -0.7], 0.4);
       return t > strength;
     },
+    // Both arms straight up, and everything else goes with them. `strength` over 1 is with you joining in.
+    cheer: (p, t) => {
+      const long = 2.2 + 0.9 * strength;
+      const go = between(t, 0.02, long - 0.35, 0.14);
+      const pump = Math.abs(Math.sin(t * 7.4));
+      if (peer) toward = strength <= 1 && Math.sin(t * 2.1) > 0.4 ? "peer" : "you";
+      for (const s of ["R", "L"] as const) place(s, [lerp(2.6, 5.4 - 0.3 * pump, go), lerp(3.4, 10.4 + 1.4 * pump, go), lerp(3, 0.6, go)], [0.35, 1, 0.1], [0, 0, 1], 0.05, [1, -0.1, -0.4], 1);
+      p.shrug = 0.9 * go;
+      p.up = (0.35 + 0.35 * Math.min(strength, 1.6)) * pump * go;
+      p.sway = 0.09 * Math.sin(t * 3.7) * go;
+      p.headX = -0.12 * go;
+      p.headZ = 0.12 * Math.sin(t * 3.7) * go;
+      p.browR = p.browL = 0.8 * go;
+      p.mouth = (0.55 + 0.3 * pump) * go;
+      p.smile = 1.05;
+      happy = go;
+      cue("cheer", 0.05, () => say("cheer", Math.min(0.65 * strength, 1)));
+      if (strength > 1) cue("laugh", 1.5, () => say("laugh", 0.8));
+      return t > long;
+    },
     wow: (p, t) => {
       const go = between(t, 0, 1.6, 0.15);
       if (watch) {
@@ -1741,7 +1761,7 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       const easy = act === "idle" || act === "look" || act === "walk";
       for (const arm of armNow) {
         const { want, s } = arm;
-        const quick = act === "bird" || act === "drum" ? 6 : act === "five" || act === "leap" || act === "boop" ? 7 : act === "dance" || act === "beg" || act === "peekaboo" ? 5 : act === "pray" ? 2.2 : act === "walk" ? 4.2 : easy ? 1.9 + 0.35 * s * leftish : 3.1;
+        const quick = act === "bird" || act === "drum" ? 6 : act === "cheer" || act === "five" || act === "leap" || act === "boop" ? 7 : act === "dance" || act === "beg" || act === "peekaboo" ? 5 : act === "pray" ? 2.2 : act === "walk" ? 4.2 : easy ? 1.9 + 0.35 * s * leftish : 3.1;
         const loose = act === "pray" || act === "recite" ? 0.95 : easy ? 0.6 : 0.7;
         // Left behind for a moment when he turns, and never held quite still.
         if (stand > 0.5 && !quiet()) arm.at[0]!.v -= turned * dt * 9;

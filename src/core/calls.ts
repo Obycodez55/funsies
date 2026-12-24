@@ -88,6 +88,49 @@ export const createCalls = (context: AudioContext) => {
         }
       }
     },
+    /** From somewhere very deep, and in no hurry. */
+    burp(side = 0, loud = 1): void {
+      if (gone) return;
+      const now = context.currentTime + 0.01;
+      const long = 1.5;
+      const to = strip(side, loud, long + 0.3);
+      const shape = context.createGain();
+      shape.gain.setValueAtTime(0, now);
+      shape.gain.linearRampToValueAtTime(0.9, now + 0.05);
+      shape.gain.linearRampToValueAtTime(0.7, now + long * 0.6);
+      shape.gain.linearRampToValueAtTime(0, now + long);
+      shape.connect(to);
+      const voice = context.createOscillator();
+      voice.type = "sawtooth";
+      voice.frequency.setValueAtTime(74, now);
+      voice.frequency.linearRampToValueAtTime(96, now + 0.22);
+      voice.frequency.linearRampToValueAtTime(52, now + long);
+      // It rattles, faster and then slower, on its way up.
+      const rattle = context.createOscillator();
+      rattle.frequency.setValueAtTime(19, now);
+      rattle.frequency.linearRampToValueAtTime(27, now + 0.3);
+      rattle.frequency.linearRampToValueAtTime(11, now + long);
+      const [gate, gateBy] = [context.createGain(), context.createGain()];
+      gate.gain.value = 0.6;
+      gateBy.gain.value = 0.38;
+      rattle.connect(gateBy).connect(gate.gain);
+      for (const [from, open, shut, level, narrow] of [[260, 620, 240, 1.6, 3], [700, 1050, 620, 0.9, 5], [2200, 2400, 2100, 0.12, 6]] as const) {
+        const filter = context.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.Q.value = narrow;
+        filter.frequency.setValueAtTime(from, now);
+        filter.frequency.linearRampToValueAtTime(open, now + 0.25);
+        filter.frequency.linearRampToValueAtTime(shut, now + long);
+        const part = context.createGain();
+        part.gain.value = level;
+        voice.connect(filter).connect(part).connect(gate);
+      }
+      gate.connect(shape);
+      for (const source of [voice, rattle]) {
+        source.start(now);
+        source.stop(now + long + 0.05);
+      }
+    },
     /** A soft pop, up when something is taken and down when it is given back. */
     pop(side = 0, up = true): void {
       if (gone) return;

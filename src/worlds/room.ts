@@ -4,7 +4,7 @@ import { createRoomVoice } from "../core/room-sound";
 import type { Voice } from "../core/audio";
 import { type Calls, createCalls } from "../core/calls";
 import { IS_TOUCH } from "../shared/device";
-import { find as found, type Secret } from "../shared/finds";
+import { find as found, hasFound, type Secret } from "../shared/finds";
 import { clamp, lerp, smooth } from "../shared/math";
 import type { AppContext, Command, FrameState, SceneModule, Skill, ViewportSize } from "../shared/types";
 import { type Ade, createAde, type Part } from "./ade";
@@ -19,6 +19,7 @@ import { rainNow } from "../shared/weather";
 import { createHours } from "./island-hours";
 import { createRoomLight } from "./room-light";
 import { shapeBodies } from "./bodies";
+import { createRoomWashing } from "./room-washing";
 import { createExtras, createSheet, type Extras, SHIFT, TENT } from "./room-extras";
 import { createFeet } from "./ade-feet";
 import { createMat, createPrayerSteps, createStool } from "./room-prayer";
@@ -28,7 +29,7 @@ import { drawIn, spots } from "./room-spots";
 import { awayFrom, chooseVisit, leaveOff as remember, SOON_SECONDS, type Visit } from "./room-visits";
 import { createCurtain, createSister, type Sister } from "./sister";
 import { createThingsToHold, type Thing, type Things } from "./room-things";
-import { BACK_WINDOW, buildLantern, DOOR, buildRoom, createFlame, createOutside, createPuppets, createThings, FLAME, FLOOR, ROOM, SEAT } from "./room-set";
+import { BACK_WINDOW, buildLantern, DOOR, buildRoom, createFlame, createOutside, createPuppets, createStock, createThings, FLAME, FLOOR, oddSandal, ROOM, SEAT, spot } from "./room-set";
 
 /** The most of a frame spent on what they did while you were out. */
 const CATCH_UP_MS = 6;
@@ -74,6 +75,9 @@ export const createRoom = (): RoomWorld => {
   let curtain: ReturnType<typeof createCurtain> | null = null;
   let visit: Visit | null = null;
   let extras: Extras | null = null;
+  /** From a long way off. */
+  let stray: Mesh | null = null;
+  let rescued: ReturnType<typeof createRoomWashing> | null = null;
   let calls: Voice<Calls> | null = null;
   let wall: SecretsWall | null = null;
   let goat: RoomGoat | null = null;
@@ -81,7 +85,7 @@ export const createRoom = (): RoomWorld => {
   let sheet: Secret | null = null;
   let staring = 0;
   /** The bulb: how bright, whether there is power, and when that changes. */
-  const power = { bright: 0, on: false, next: Infinity };
+  const power = { bright: 0, on: false, next: Infinity, tapped: false };
   /** A shower passing over. */
   const shower = { now: 0 };
   const wet = { value: 0 };
@@ -116,7 +120,7 @@ export const createRoom = (): RoomWorld => {
   const zoom = { now: 1, want: 1, x: 0, y: 0.25, from: 1 };
   /** Looking round by dragging, for anyone without a camera. */
   const peek = { x: 0, y: 0, tx: 0, ty: 0 };
-  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | "goat" | "sheet" | Thing;
+  type What = Part | "lantern" | "door" | "jar" | "mobile" | "gecko" | "bulb" | "goat" | "sheet" | Thing;
   type Grip = { what: What | "room"; moved: number; since: number; up: number; took: boolean };
   let grip: Grip | null = null;
   let over: What | null = null;
@@ -338,6 +342,13 @@ export const createRoom = (): RoomWorld => {
     geometries.push(fire);
     still.add(lantern);
     extras = createExtras(things, light.uniforms, (what, strong) => playing()?.say(what, strong));
+    rescued = createRoomWashing(things, extras.solid, () => playing()?.say("tick", 0.35));
+    rescued.refresh();
+    const odd = createStock();
+    oddSandal(odd, spot(27.6, FLOOR + 0.25, -23.6, 0, -0.7, 0));
+    stray = new Mesh(odd.finish(), things);
+    geometries.push(stray.geometry);
+    extras.solid.add(stray);
     extras.addTo(solid, still);
     geometries.push(extras);
     const held = createSheet(things);
@@ -372,6 +383,8 @@ export const createRoom = (): RoomWorld => {
         goat!.comeIn();
       },
       honk: () => hintAt("danfo"),
+      // Say it in the dark, and it comes back.
+      nepa: () => (visit?.outage && !power.on ? trip() : react(true)),
       secret: () => {
         const left = wall!.unfinished();
         if (!left) return null;
@@ -457,6 +470,9 @@ export const createRoom = (): RoomWorld => {
   /** Never found quite the same twice running. */
   const arrive = (): void => {
     wall?.refresh();
+    if (stray) stray.visible = hasFound("sandal");
+    const dripping = rescued?.refresh() ?? false;
+    if (dripping) extras?.clearLine();
     if (!life || !sister || resume()) return;
     visit = chooseVisit(hour);
     behind = 0;
@@ -464,7 +480,7 @@ export const createRoom = (): RoomWorld => {
     life.prayed = visit.prayed;
     life.find(visit.ade, hour, visit.into);
     company = sister.beside ? 1 : 0;
-    extras?.set({ tent: visit.name === "tent", washing: visit.washing, drawings: visit.drawings, bulb: visit.outage });
+    extras?.set({ tent: visit.name === "tent", washing: visit.washing && !dripping, drawings: visit.drawings, bulb: visit.outage });
     goat?.put(visit.goat);
     power.on = visit.outage;
     power.bright = visit.outage ? 1 : 0;
@@ -479,6 +495,18 @@ export const createRoom = (): RoomWorld => {
     const h = ((hour % 24) + 24) % 24;
     return h > 17.9 || h < 6.7;
   };
+  /** What they make of it. Nobody makes a sound about it while he prays. */
+  const react = (on: boolean): void => {
+    if (life?.still) return;
+    if (life?.power(on) && on) found("nepa");
+    sister?.power(on);
+  };
+  /** Off, for a moment, or back on. */
+  const trip = (): void => {
+    if (life?.still) return;
+    power.tapped = power.on;
+    power.next = Math.min(power.next, time + (power.on ? 1.3 : 0.2));
+  };
   /** What changes by itself: the flame you left, the power, the weather. */
   const tend = (dt: number): void => {
     if (!byHand) burning = needed();
@@ -487,10 +515,11 @@ export const createRoom = (): RoomWorld => {
     if (lit.value < 0.004 && !burning) lit.value = 0;
     if (time > power.next) {
       power.on = !power.on;
-      power.next = power.on ? time + 120 + 60 * Math.random() : time + 45 + 25 * Math.random();
+      // Sooner the first time, so that you are still here for it.
+      power.next = time + (power.on ? 120 + 60 * Math.random() : (power.tapped ? 4 : hasFound("nepa") ? 40 : 13) + 8 * Math.random());
+      power.tapped = false;
       playing()?.say("pop", 0.7);
-      life?.power(power.on);
-      sister?.power(power.on);
+      react(power.on);
     }
     // It dips twice before it goes, as it does.
     const left = power.next - time;
@@ -501,6 +530,7 @@ export const createRoom = (): RoomWorld => {
     wet.value = shower.now = rainNow();
     playing()?.rain(shower.now);
     const asleepNow = sister?.abed ?? false;
+    rescued?.update(dt, asleepNow || (life?.still ?? false));
     extras?.update(dt, {
       hour, asleep: asleepNow, under: sister?.under ?? 0, lamp: lit.value, lampAt, sunny, dark, bulb: power.bright, rain: shower.now,
       dot: (size.dpr * size.height) / 900,
@@ -581,12 +611,24 @@ export const createRoom = (): RoomWorld => {
     if (what === "danfo") heard?.horn(-0.4, 0.35);
     else if (what === "thief") heard?.pop(0.5, true);
     else if (what === "coconut-crab") playing()?.say("thump", 0.35);
+    else if (what === "washing") playing()?.say("cloth", 0.7);
+    else if (what === "sandal") heard?.burp(0.3, 0.3);
+    else if (what === "sea-danfo") {
+      heard?.horn(-0.6, 0.12);
+      playing()?.say("slosh", 0.6);
+    } else if (what === "nepa") {
+      playing()?.say("pop", 0.6);
+      if (visit?.outage && power.on) trip();
+    }
     else heard?.bleat(what === "room-goat" ? -0.7 : 0.6, 0.3);
   };
   /** What a tap does. */
   const touch = (what: What, at: Vector3): void => {
     life?.company(what === "ear");
-    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "door", "goat", "sheet"].includes(what)) sister.slighted();
+    if (sister && whose !== sister.child && !["lantern", "jar", "mobile", "gecko", "bulb", "door", "goat", "sheet"].includes(what)) sister.slighted();
+    if (what === "bulb") return void (life?.join() || trip());
+    // Poking someone who is cheering is cheering.
+    if (!isToy(what) && !["lantern", "door", "goat", "sheet", "jar", "mobile", "gecko"].includes(what) && life?.join()) return;
     if (isToy(what)) return void life?.take(what);
     if (what === "door") return life?.call();
     // Not a horn or a bleat to be heard while he prays, or sleeps.
@@ -902,6 +944,7 @@ export const createRoom = (): RoomWorld => {
       document.removeEventListener("visibilitychange", onHide);
       life?.dispose();
       toys?.dispose();
+      rescued?.dispose();
       voice?.dispose();
       calls?.dispose();
       sister?.child.dispose();

@@ -1,6 +1,6 @@
 import {
-  AdditiveBlending, BoxGeometry, CanvasTexture, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, LatheGeometry, LinearMipmapLinearFilter, Quaternion, Vector2, Color, ExtrudeGeometry, Group, Matrix4, Mesh,
-  Path, ShaderMaterial, Shape, SphereGeometry, TorusGeometry, Vector3,
+  AdditiveBlending, Box3, BoxGeometry, CanvasTexture, BufferAttribute, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, LatheGeometry, LinearMipmapLinearFilter, Quaternion, Vector2, Color, ExtrudeGeometry, Group, Matrix4, Mesh,
+  Path, Ray, ShaderMaterial, Shape, SphereGeometry, TorusGeometry, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { IS_TOUCH } from "../shared/device";
@@ -449,9 +449,21 @@ export const buildDanfo = (): BufferGeometry => {
 };
 
 export const DANFO_AT = new Vector3(14, SHELF - 0.35, -31);
+export const DANFO_PLACE = new Matrix4().makeRotationY(-2.62).multiply(new Matrix4().makeRotationX(0.13)).multiply(new Matrix4().makeRotationZ(0.07)).setPosition(DANFO_AT);
+const danfoBox = new Box3(new Vector3(-LONG / 2 - 0.2, 0.3, -WIDE / 2 - 0.3), new Vector3(LONG / 2 + 0.3, TALL + 0.4, WIDE / 2 + 0.3));
+const sight = new Ray();
+/** Whether you are looking at it from there. */
+export const meetsDanfo = (() => {
+  const inverse = DANFO_PLACE.clone().invert();
+  return (eye: Vector3, toward: Vector3): boolean => {
+    sight.origin.copy(eye);
+    sight.direction.copy(toward);
+    return sight.applyMatrix4(inverse).intersectsBox(danfoBox);
+  };
+})();
 export const createSeaLand = (uniforms: Uniforms, software: boolean) => {
   const root = new Group();
-  const place = new Matrix4().makeRotationY(-2.62).multiply(new Matrix4().makeRotationX(0.13)).multiply(new Matrix4().makeRotationZ(0.07)).setPosition(DANFO_AT);
+  const place = DANFO_PLACE;
   const lampAt = new Vector3(LONG / 2 + 0.3, 1.42, 1.45).applyMatrix4(place);
   const lampTo = new Vector3(1, 0.06, 0).transformDirection(place);
   const sign = paintSign();

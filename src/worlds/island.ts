@@ -31,6 +31,7 @@ import { createFireflies, createGulls } from "./island-life";
 import { createLure } from "./island-lure";
 import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
 import { createSpray, type Spray } from "./island-spray";
+import { createWashing, type Washing } from "./island-washing";
 import { createStir, type Stir } from "./island-stir";
 import { createCrabs, createDolphins, createFalls, createFire, createLantern, createPalms, createStar, FALLS_FOOT } from "./island-things";
 import { BASKET_AT, BOARD_AT, createModels, type Models } from "./island-models";
@@ -200,7 +201,7 @@ export const createIslandWorld = (): IslandWorld => {
   let stir: Stir | null = null;
   /** Everything alive, or that you can set going. Made with the rest. */
   let life: {
-    goat: ReturnType<typeof createRoofGoat>; wearer: ReturnType<typeof createCoconutCrab>; shutters: ReturnType<typeof createShutters>;
+    goat: ReturnType<typeof createRoofGoat>; wearer: ReturnType<typeof createCoconutCrab>; shutters: ReturnType<typeof createShutters>; washing: Washing;
     birds: Birds; palms: ReturnType<typeof createPalms>; crabs: ReturnType<typeof createCrabs>; dolphins: ReturnType<typeof createDolphins>;
     fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; falls: ReturnType<typeof createFalls>; spray: Spray;
   } | null = null;
@@ -218,7 +219,7 @@ export const createIslandWorld = (): IslandWorld => {
   /** As close as you have to be for the window to fill the glass. */
   let atWindow = 50;
   /** What a hand has hold of, and where it last was. */
-  let held: { thing: "water" | "canoe" | "window" | "sky" | "falls"; at: { x: number; y: number }; x: number; z: number; along: number } | null = null;
+  let held: { thing: "water" | "canoe" | "window" | "sky" | "falls" | "washing"; at: { x: number; y: number }; x: number; z: number; along: number } | null = null;
   /** Where a press landed on plain ground. */
   let tapped: Vector3 | null = null;
   let stirring = 0;
@@ -339,6 +340,20 @@ export const createIslandWorld = (): IslandWorld => {
     else if (thing === "falls") partFalls(at);
     else if (thing === "basket") liftLid();
     else if (thing === "board") rattleSeeds();
+    else if (thing === "washing") pullDown(which);
+  };
+  const pullDown = (which: number): void => {
+    if (!life || which < 0) return;
+    const at = life.washing.where(which);
+    const did = life.washing.pull(which);
+    if (did === "saved") calls?.playing?.pop(sideOf(at.x, at.z), true);
+    if (did === "soaked") voice?.playing?.splash(sideOf(at.x, at.z), 0.35 * loudAt(at));
+    else voice?.playing?.rustle(sideOf(at.x, at.z), 0.8 * loudAt(at));
+  };
+  /** Someone in the house is waiting to grab it. */
+  const throughWindow = (): void => {
+    life?.shutters.rattle();
+    voice?.playing?.click(sideOf(LIGHT_AT.x, LIGHT_AT.z));
   };
   /** Up close the goat is met by looking. Then it is somewhere else as soon as you look away. */
   let goatMet = false;
@@ -552,8 +567,21 @@ export const createIslandWorld = (): IslandWorld => {
     const goat = createRoofGoat(apart, rig.world, canoe);
     goat.attach(solid);
     const shutters = createShutters(apart);
-    for (const mesh of shutters.meshes) solid.add(mesh);
-    for (const mesh of [...goat.goat.meshes, ...shutters.meshes]) {
+    const washing = createWashing(apart(new Matrix4()), spray, {
+      caught() {
+        if (visited > VISIT_SECONDS) visited = 0;
+        throughWindow();
+        const { x, z } = washing.where(2);
+        voice?.playing?.rustle(sideOf(x, z), 0.9 * loudAt({ x, z }));
+      },
+      saved: () => find("washing"),
+      home(all) {
+        throughWindow();
+        if (all) visited = 0.4;
+      },
+    });
+    for (const mesh of [...shutters.meshes, washing.mesh]) solid.add(mesh);
+    for (const mesh of [...goat.goat.meshes, ...shutters.meshes, washing.mesh]) {
       mesh.frustumCulled = false;
       geometries.push(mesh.geometry);
     }
@@ -572,8 +600,8 @@ export const createIslandWorld = (): IslandWorld => {
       planted.push(herd);
     }
     for (const mesh of [fire.flames, star.mesh, ...falls.meshes]) add(mesh, rig.world);
-    pickable.push(goat, wearer, birds, palms, crabs, fire, lamp, falls, models.basket, models.board);
-    life = { goat, wearer, shutters, birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
+    pickable.push(goat, wearer, birds, palms, crabs, fire, lamp, falls, models.basket, models.board, washing);
+    life = { goat, wearer, shutters, washing, birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
     await breathe();
 
     pane = new Mesh(new PlaneGeometry(PANE.width, PANE.height), createPane({ ...shared, uDip: dip, uSomeone: someone }));
@@ -701,6 +729,7 @@ export const createIslandWorld = (): IslandWorld => {
       calls?.rest(on);
       if (on) held = null;
       if (on && goatMet) moveGoat();
+      if (on) life?.washing.leave();
     },
     get hour() {
       return hour;
@@ -796,6 +825,7 @@ export const createIslandWorld = (): IslandWorld => {
         }
         if (life.wearer.plain && !hasFound("coconut-crab") && inView(onSand.copy(life.wearer.at).setY(SEA_Y + 0.5))) find("coconut-crab");
         life.shutters.update(dt);
+        life.washing.update(dt, raining, way === 1);
         watchGoat(dt);
         life.star.update(dt, way === 1 ? hours.star.value : 0, forward);
         life.falls.update(dt, fallsNear);
@@ -840,6 +870,7 @@ export const createIslandWorld = (): IslandWorld => {
       calls?.rest(asleep);
       if (asleep) held = null;
       if (asleep && goatMet) moveGoat();
+      if (asleep) life?.washing.leave();
       if (!asleep) return;
       beneath = false;
       near = 0;
@@ -906,7 +937,7 @@ export const createIslandWorld = (): IslandWorld => {
       around.visit(LIGHT_AT.clone().sub(off), turn, lift, zoom);
     },
     get moving() {
-      const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy || (models?.busy ?? false) || life.wearer.busy || life.goat.busy || life.shutters.busy);
+      const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy || (models?.busy ?? false) || life.wearer.busy || life.goat.busy || life.shutters.busy || life.washing.busy);
       return lively || around.moving || (stir?.busy ?? false) || mooring.speed > 0.05 || visited < VISIT_SECONDS;
     },
     wished: () => wished && !(wished = false),
@@ -928,7 +959,10 @@ export const createIslandWorld = (): IslandWorld => {
       }
       const { thing, at } = hit;
       if (thing !== "water" && thing !== "canoe" && thing !== "window") {
+        // Whatever else your hand passes on the way comes in too.
+        if (thing === "washing" && life?.washing.urgent) held = { thing, at: { x, y }, x: at.x, z: at.z, along: 0 };
         greet(hit);
+        if (held) return "thing";
         if (thing === "falls") {
           // Kept in the water for as long as you hold it there.
           held = { thing, at: { x, y }, x: at.x, z: at.z, along: 0 };
@@ -952,6 +986,11 @@ export const createIslandWorld = (): IslandWorld => {
     },
     drag(x, y) {
       if (!ctx || !held || held.thing === "window" || held.thing === "sky") return;
+      if (held.thing === "washing") {
+        const { hit } = picker.look(x, y, ctx.camera);
+        if (hit?.thing === "washing" && life?.washing.savable(hit.which)) pullDown(hit.which);
+        return;
+      }
       if (held.thing === "falls") {
         const { hit } = picker.look(x, y, ctx.camera);
         if (hit?.thing !== "falls") return;
@@ -1018,6 +1057,7 @@ export const createIslandWorld = (): IslandWorld => {
       } else if (thing === "goat") pokeGoat();
       else if (thing === "fire") lightFire();
       else if (thing === "lantern") switchLantern();
+      else if (thing === "washing") pullDown(life.washing.next());
       else if (thing === "basket") {
         if (isNear(BASKET_AT)) liftLid();
       } else if (thing === "board") {

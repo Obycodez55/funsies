@@ -517,6 +517,13 @@ const addJetty = (solid: Solid): void => {
   }
 };
 
+/** Where the washing hangs, `k` of the way along from the house. */
+export const WASHING_LINE = (() => {
+  const on = (x: number, z: number): Vector3 => new Vector3(x, SEA_Y + land(x, z) + 2.1, z);
+  const ends = [on(-1.2, -20.4), on(-6.2, -21.6)] as const;
+  return { ends, at: (k: number): Vector3 => ends[0].clone().lerp(ends[1], k).add(new Vector3(0, -0.9 * k * (1 - k), 0)) };
+})();
+
 /** The things of whoever lives here. */
 const addBelongings = (solid: Solid, standIns: Solid): void => {
   const random = (i: number): number => Math.abs(Math.sin(i * 57.3 + 1.7) * 9371.3) % 1;
@@ -530,31 +537,10 @@ const addBelongings = (solid: Solid, standIns: Solid): void => {
   };
   const on = (x: number, z: number, above = 0): Vector3 => new Vector3(x, SEA_Y + land(x, z) + above, z);
 
-  // Washing on a line, between the house and the trees.
-  const [a, b] = [on(-1.2, -20.4, 2.1), on(-6.2, -21.6, 2.1)];
-  for (const post of [a, b]) tube(post.clone().setY(post.y - 2.4), post.clone().setY(post.y + 0.1), 0.05, 0x5d4a3a);
-  const sag = (k: number): Vector3 => a.clone().lerp(b, k).add(new Vector3(0, -0.9 * k * (1 - k), 0));
+  // A line for the washing, between the house and the trees.
+  const { ends, at: sag } = WASHING_LINE;
+  for (const post of ends) tube(post.clone().setY(post.y - 2.4), post.clone().setY(post.y + 0.1), 0.05, 0x5d4a3a);
   for (let i = 0; i < 12; i++) tube(sag(i / 12), sag((i + 1) / 12), 0.012, 0xb9ac96, 3);
-  const cloths: Array<[number, number, number, number]> = [[0.10, 0.17, 1.15, 0xd8d2c4], [0.31, 0.10, 0.75, 0xb8452f], [0.45, 0.15, 1.0, 0x3d7f8c], [0.64, 0.09, 0.62, 0xd9a441], [0.77, 0.13, 0.95, 0xe6dfd0]];
-  for (const [from, wide, long, colour] of cloths) {
-    const points: number[] = [];
-    const index: number[] = [];
-    for (let j = 0; j <= 6; j++) {
-      for (let k = 0; k <= 10; k++) {
-        const at = sag(from + (wide * k) / 10);
-        points.push(at.x + 0.05 * Math.sin(k * 1.9 + j * 0.5), at.y - (long * j) / 6, at.z + (0.03 + 0.012 * j) * Math.sin(k * 1.5 + from * 20));
-        if (j < 6 && k < 10) {
-          const n = j * 11 + k;
-          index.push(n, n + 11, n + 1, n + 1, n + 11, n + 12);
-        }
-      }
-    }
-    const cloth = new BufferGeometry();
-    cloth.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
-    cloth.setIndex(index);
-    cloth.computeVertexNormals();
-    solid.add(cloth, null, colour, KIND.plain, (p) => clamp((sag(from + wide / 2).y - p.y) / long, 0, 1) * 1.1);
-  }
 
   // A water tank on legs beside the house, fed from the roof.
   const tank = new Vector3(3.75, 0, -0.5);

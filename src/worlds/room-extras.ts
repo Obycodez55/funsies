@@ -108,7 +108,7 @@ export type Sheet = ReturnType<typeof createSheet>;
 const HAND = new Vector3();
 
 /** A cloth on a line, pinned at its top. */
-const hung = (stock: Stock, outline: Array<[number, number]>, wide: number, tall: number, x: number, y: number, z: number, tone: number, of: typeof KIND.print | typeof KIND.cloth, seed: number): void => {
+export const hung = (stock: Stock, outline: Array<[number, number]>, wide: number, tall: number, x: number, y: number, z: number, tone: number, of: typeof KIND.print | typeof KIND.cloth, seed: number): void => {
   const flat = new PlaneGeometry(1, 1, 18, 18);
   const at = flat.getAttribute("position");
   for (let i = 0; i < at.count; i++) {
@@ -123,8 +123,14 @@ const hung = (stock: Stock, outline: Array<[number, number]>, wide: number, tall
   flat.computeVertexNormals();
   stock.add(flat, spot(x, y, z), tone, of, () => 0.92, (p) => [p.x + seed * 5, p.y]);
 };
-const SHIRT: Array<[number, number]> = [[0.16, 0], [0.5, 0.06], [0.5, 0.32], [0.31, 0.34], [0.33, 1]];
-const PLAIN: Array<[number, number]> = [[0.5, 0], [0.5, 1]];
+export const SHIRT: Array<[number, number]> = [[0.16, 0], [0.5, 0.06], [0.5, 0.32], [0.31, 0.34], [0.33, 1]];
+export const PLAIN: Array<[number, number]> = [[0.5, 0], [0.5, 1]];
+/** A line right across the room. Gives back how far it sags there. */
+export const washingLine = (stock: Stock): ((x: number) => number) => {
+  const drop = (x: number): number => -1.6 * (1 - (x / ROOM.half) ** 2);
+  stock.add(tube([[-33, 0, 0], [-16, drop(-16), 0], [0, drop(0), 0], [16, drop(16), 0], [33, 0, 0]], 0.05, 40, 5), null, 0xb9b0a0, KIND.cloth);
+  return drop;
+};
 
 export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) => {
   const trash: Array<{ dispose(): void }> = [];
@@ -238,8 +244,7 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
 
   // ─── Washing ───────────────────────────────────────────────────────────────
   stock = createStock();
-  const drop = (x: number): number => -1.6 * (1 - (x / ROOM.half) ** 2);
-  stock.add(tube([[-33, 0, 0], [-16, drop(-16), 0], [0, drop(0), 0], [16, drop(16), 0], [33, 0, 0]], 0.05, 40, 5), null, 0xb9b0a0, KIND.cloth);
+  const drop = washingLine(stock);
   hung(stock, PLAIN, 6.6, 7.4, -23.5, drop(-23.5), 0.05, 0xffffff, KIND.print, 1);
   hung(stock, SHIRT, 6.6, 6.2, -14.2, drop(-14.2), 0.05, 0xc9a23a, KIND.cloth, 2);
   hung(stock, SHIRT, 6.4, 6.8, 15.6, drop(15.6), 0.05, 0xd8d0c0, KIND.cloth, 3);
@@ -573,12 +578,16 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       gallery.geometry.setDrawRange(first, drawn.ends[upTo]! - first);
       wire.visible = bulb.visible = what.bulb;
     },
+    /** Makes way for wetter things. */
+    clearLine(): void {
+      washing.visible = false;
+    },
     narrow(on: boolean, half: number): void {
       mobile.position.set(on ? half * 0.52 + SHIFT : 19, on ? 22 : 22.5, on ? -12 : -19);
       mobile.scale.setScalar(on ? 0.8 : 1.45);
       lizardAt.x = lizardAt.tx = clamp(lizardAt.x, -half + 2, half - 2);
     },
-    find(eye: Vector3, way: Vector3): { what: "jar" | "mobile" | "gecko"; at: Vector3; far: number } | null {
+    find(eye: Vector3, way: Vector3): { what: "jar" | "mobile" | "gecko" | "bulb"; at: Vector3; far: number } | null {
       const near = (p: Vector3, r: number): number => {
         const t = b.copy(p).sub(eye).dot(way);
         return b.addScaledVector(way, -t).length() < r ? t : Infinity;
@@ -590,6 +599,10 @@ export const createExtras = (things: ShaderMaterial, light: Uniforms, say: Say) 
       for (const ball of balls) {
         const t = near(ball.mesh.localToWorld(a.copy(ball.at)), ball.r * 1.15);
         if (t < Infinity) return { what: "mobile", at: a.clone(), far: t };
+      }
+      if (bulb.visible) {
+        const t = near(a.copy(BULB), 1.9);
+        if (t < Infinity) return { what: "bulb", at: a.clone(), far: t };
       }
       const t = near(a.copy(JAR).setY(JAR.y + 1.5), 1.9);
       return t < Infinity ? { what: "jar", at: a.clone(), far: t } : null;

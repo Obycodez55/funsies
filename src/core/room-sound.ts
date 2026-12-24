@@ -4,7 +4,7 @@ import { bring, RAIN } from "./fetched";
 
 export type RoomSound =
   | "giggle" | "hum" | "sneeze" | "gasp" | "boop" | "slap" | "yawn" | "huff" | "laugh" | "hey" | "sniff" | "cloth"
-  | "thump" | "munch" | "snore" | "drum" | "creak" | "tap" | "tick" | "slosh" | "clack" | "pop" | "flutter" | "roof" | "whistle" | "hiccup" | "squeak" | "raspberry" | "paper";
+  | "thump" | "munch" | "snore" | "drum" | "creak" | "tap" | "tick" | "slosh" | "clack" | "pop" | "flutter" | "roof" | "whistle" | "hiccup" | "squeak" | "raspberry" | "paper" | "cheer";
 
 /** The first three resonances of a small mouth, saying each vowel. */
 const VOWELS = {
@@ -332,7 +332,12 @@ export const createRoomVoice = (context: BaseAudioContext) => {
       if (what === "giggle") laughs(5 + Math.round(3 * Math.random()), 560, 430, s, 0.128, Math.random() < 0.5 ? "ee" : "eh");
       else if (what === "laugh") laughs(4 + Math.round(2 * Math.random()), 470, 360, s, 0.165, "ah");
       else if (what === "hey") utter(now, 0.42, [[0, 330], [0.12, 420 * vary(0.1)], [0.42, 340]], [[0, 0], [0.04, 0.5 * s], [0.25, 0.42 * s], [0.42, 0]], "eh", "ee", 0.16);
-      else if (what === "hum") utter(now, 1.5, [[0, 270], [0.35, 322], [0.8, 300], [1.5, 236]], [[0, 0], [0.16, 0.17 * s], [0.9, 0.15 * s], [1.5, 0]], "mm", "mm", 0.05, 5.5);
+      else if (what === "cheer") {
+        // Up, NEPA!
+        utter(now, 0.16, [[0, 430], [0.07, 520], [0.16, 500]], [[0, 0], [0.025, 0.5 * s], [0.11, 0.45 * s], [0.16, 0]], "ah", "ah", 0.2);
+        utter(now + 0.24, 0.22, [[0, 560], [0.22, 590]], [[0, 0], [0.03, 0.5 * s], [0.17, 0.45 * s], [0.22, 0]], "eh", "eh", 0.16);
+        utter(now + 0.48, 0.85, [[0, 640 * vary(0.05)], [0.2, 690], [0.85, 520]], [[0, 0], [0.03, 0.55 * s], [0.5, 0.45 * s], [0.85, 0]], "ah", "ah", 0.2, 6);
+      } else if (what === "hum") utter(now, 1.5, [[0, 270], [0.35, 322], [0.8, 300], [1.5, 236]], [[0, 0], [0.16, 0.17 * s], [0.9, 0.15 * s], [1.5, 0]], "mm", "mm", 0.05, 5.5);
       else if (what === "gasp") puff(now, "bandpass", [[0, 900], [0.3, 2300]], 1.4, [[0, 0], [0.2, 0.22 * s], [0.32, 0]]);
       else if (what === "sniff") {
         puff(now, "bandpass", [[0, 1500], [0.24, 2700]], 1.8, [[0, 0], [0.15, 0.16 * s], [0.26, 0]]);

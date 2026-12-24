@@ -467,6 +467,13 @@ const shelf = (stock: Stock): void => {
   stock.add(new CylinderGeometry(0.05, 0.15, 0.7, 8), spot(peg[0], peg[1] - 3.1, peg[2]), 0x14503a, KIND.cloth);
 };
 
+const sandal = (stock: Stock, place: Matrix4 | null, sole: number, strap: number): void => {
+  stock.add(carved((px, py, pz) => meet(join(egg(px, 0, pz, [0, 0, 0.85], [0.92, 1, 1.1]), egg(px, 0, pz, [0, 0, -0.8], [0.72, 1, 0.95]), 0.8), Math.abs(py) - 0.17, 0.12), [-1.3, -0.5, -2.2], [1.3, 0.5, 2.4], 0.12), place, sole, KIND.clay);
+  stock.add(tube([[-0.8, 0.1, 0.5], [-0.35, 0.62, 0.75], [0, 0.42, 1.35], [0.35, 0.62, 0.75], [0.8, 0.1, 0.5]], 0.12, 20, 6), place, strap, KIND.clay);
+};
+/** A bathroom slipper. Nobody here owns it, and there is only the one. */
+export const oddSandal = (stock: Stock, place: Matrix4 | null): void => sandal(stock, place, 0xd9dccf, 0x1d58c4);
+
 const bits = (stock: Stock): void => {
   // The window frame behind, and its shutters.
   const { x, y, half: w, high: h } = BACK_WINDOW;
@@ -485,8 +492,7 @@ const bits = (stock: Stock): void => {
   stock.add(mat, spot(6, FLOOR + 0.06, -19, -Math.PI / 2, 0, 0.05), 0xa88850, KIND.mat, (p) => 0.45 + 0.55 * Math.min(1, Math.hypot((p.x - SEAT.x) / 7, (p.z - SEAT.z) / 5) / 1.2), (p) => [p.x, p.y]);
   // Sandals, kicked off.
   for (const [sx, sz, turn] of [[28.4, -18.6, -1.2], [29.2, -14.9, -2.2]] as const) {
-    stock.add(carved((px, py, pz) => meet(join(egg(px, 0, pz, [0, 0, 0.85], [0.92, 1, 1.1]), egg(px, 0, pz, [0, 0, -0.8], [0.72, 1, 0.95]), 0.8), Math.abs(py) - 0.17, 0.12), [-1.3, -0.5, -2.2], [1.3, 0.5, 2.4], 0.12), spot(sx, FLOOR + 0.25, sz, 0, turn, 0), 0x57331d, KIND.clay);
-    stock.add(tube([[-0.8, 0.1, 0.5], [-0.35, 0.62, 0.75], [0, 0.42, 1.35], [0.35, 0.62, 0.75], [0.8, 0.1, 0.5]], 0.12, 20, 6), spot(sx, FLOOR + 0.25, sz, 0, turn, 0), 0x8a2f1f, KIND.clay);
+    sandal(stock, spot(sx, FLOOR + 0.25, sz, 0, turn, 0), 0x57331d, 0x8a2f1f);
   }
 };
 

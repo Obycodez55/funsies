@@ -50,6 +50,7 @@ import {
 import { createTravel } from "./travel";
 import { createFidgets } from "./fidgets";
 import { createGoat, plainly } from "./goat";
+import { createSpaceSandal } from "./space-sandal";
 import { createSpaceDanfo, DANFO_Z } from "./space-danfo";
 
 /**
@@ -530,6 +531,8 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   // ─── What has no business being here ─────────────────────────────────────────
   const danfo = createSpaceDanfo(halfViewAt(DANFO_Z));
   foreground.add(danfo.root);
+  const sandal = createSpaceSandal(halfViewAt(-13).w);
+  group.add(sandal.root);
   // On the Moon's far side, with just its horns over the edge until the Moon comes round to you.
   moveMoon(0);
   const goat = createGoat(plainly, () => new MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
@@ -694,6 +697,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     { object: galaxy, loose: false, solid: 0.35, reach: 0.6 },
     ...allRocks.map((object) => ({ object, loose: true, solid: 1, reach: 1.15, home: object.position.clone(), away: () => lost.has(object) })),
     { object: danfo.object, loose: true, solid: 4.2, reach: 5.4, away: danfo.away },
+    { object: sandal.object, loose: true, solid: 1.6, reach: 2.6, away: sandal.away },
   ];
 
   return {
@@ -717,7 +721,11 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       return travel.nearness(holeStop) > 0.9;
     },
     blackHole,
-    feed: (): void => belt.feed(),
+    feed(): void {
+      belt.feed();
+      sandal.fill(1);
+    },
+    sandal,
     /** Let go of a big rock near the black hole, and it is gone. */
     letGo(rock: Object3D): void {
       if (travel.nearness(holeStop) < 0.6 || lost.has(rock)) return;
@@ -725,7 +733,10 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       // The danfo has survived worse.
       if (!home) return;
       lost.set(rock, { home, size: rock.scale.x, backIn: Infinity });
-      belt.drop(rock, () => lost.set(rock, { ...lost.get(rock)!, backIn: ROCK_GONE_SECONDS }));
+      belt.drop(rock, () => {
+        lost.set(rock, { ...lost.get(rock)!, backIn: ROCK_GONE_SECONDS });
+        sandal.fill(1.4);
+      });
     },
     travel,
     earth,
@@ -769,7 +780,11 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
         seen: pull.seen,
       });
       arrange();
-      return { past, swallowed: flow(dt, camera, hands, held === blackHole) };
+      const swallowed = flow(dt, camera, hands, held === blackHole);
+      if (held === blackHole) sandal.fill(0.45 * dt);
+      const burped = sandal.update(dt, blackHole.position, travel.nearness(holeStop));
+      if (burped) abyss.flare.value = 2;
+      return { past, swallowed, burped };
     },
     dispose(): void {
       disposed = true;
@@ -778,6 +793,7 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
       rubble.dispose();
       nebula.dispose();
       danfo.dispose();
+      sandal.dispose();
       goat.dispose();
       for (const item of [...geometries, ...materials, ...textures]) item.dispose();
     },
@@ -881,6 +897,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
           if (command.type === "visit") {
             const object = grab.at(command.x, command.y, ctx.camera);
             if (object === scene.danfo.object) hoot(command.x);
+            else if (object === scene.sandal.object) calls?.playing?.pop(command.x);
             else if (object === scene.earth && scene.atEarth) goIn();
             else if (object === scene.blackHole && scene.atHole) {
               scene.feed();
@@ -908,7 +925,11 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
           calls?.playing?.bleat(0.3, 0.55);
         }
         if (scene && way === 0) {
-          const { past, swallowed } = scene.move(dt, ctx.camera, hands ?? [], events);
+          const { past, swallowed, burped } = scene.move(dt, ctx.camera, hands ?? [], events);
+          if (burped) {
+            calls?.playing?.burp(0, 0.9);
+            find("sandal");
+          }
           if (swallowed > 0.5) {
             sound?.toss(1, 0);
             sound?.grab(12, 0);

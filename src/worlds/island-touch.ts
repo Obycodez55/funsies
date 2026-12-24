@@ -148,7 +148,7 @@ export const createPicker = (rig: Rig, pane: () => Object3D | null, canoe: Objec
     towards(x: number, y: number, camera: PerspectiveCamera): Vector3 | null {
       const { hit, at } = look(x, y, camera);
       const found = hit as Hit | null;
-      if (found && (found.thing === "window" || found.thing === "goat" || found.thing === "crab" || found.thing === "canoe")) return found.at;
+      if (found && (found.thing === "window" || found.thing === "goat" || found.thing === "crab" || found.thing === "canoe" || found.thing === "washing")) return found.at;
       line.origin.copy(rig.eye);
       line.direction.copy(toward);
       const met = line.applyMatrix4(unplace).intersectBox(house, new Vector3())?.applyMatrix4(HOUSE_PLACE) ?? null;

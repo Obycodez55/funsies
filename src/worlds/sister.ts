@@ -551,9 +551,19 @@ export const createSister = (child: Ade, feet: Feet, brother: Ade, mat: Mat, say
     },
     /** The lights came back, or went. */
     power(on: boolean): void {
+      // Worth stopping a dance for.
+      if (on && game === "dance" && !feet.busy) {
+        turn++;
+        after(5.2, () => game === "dance" && over());
+        return child.start("cheer");
+      }
       if (where !== "here" || feet.busy || game) return;
-      child.start(on ? "clap" : "wow");
-      say(on ? "giggle" : "gasp", 0.8);
+      child.start(on ? "cheer" : "wow");
+      if (!on) say("gasp", 0.8);
+    },
+    /** You are cheering as well. */
+    cheer(): void {
+      if (child.act === "cheer") child.start("cheer", "L", 1.7);
     },
     hello(): void {
       if (where === "abed") this.wake();

@@ -103,7 +103,7 @@ export const chooseVisit = (hour: number): Visit => {
   const still = left && away < SOON_SECONDS && !(left.what === "pray" && into > 46) ? left.what : left?.what === "asleep" && night && away < NAP_SECONDS ? "asleep" : null;
   const [want, ...extras] = (asked ?? "").split("+");
   const name = (want || still || (due !== null && !done ? "pray" : pick(weights.filter(([one]) => deep || one !== before.name && one !== left?.what).map(([one, weight]) => [one, one === "quran" && done ? weight * 3 : weight] as const)))) as VisitName;
-  const extra = asked ? extras.join("+") : still ? before.extra ?? "" : pick((["", "washing", "outage"] as const).map((one) => [one, one === before.extra && one ? 0 : one === "" ? 1.2 : one === "outage" ? (dark && !deep && name !== "tent" ? 1.3 : 0) : one === "washing" ? (night ? 0.3 : 1) : 1] as const));
+  const extra = asked ? extras.join("+") : still ? before.extra ?? "" : pick((["", "washing", "outage"] as const).map((one) => [one, one === before.extra && one ? 0 : one === "" ? 1.2 : one === "outage" ? (dark && !deep && name !== "tent" ? (hasFound("nepa") ? 1.3 : 2.6) : 0) : one === "washing" ? (night ? 0.3 : 1) : 1] as const));
   const company = still ? left!.sister : Math.random() < 0.94;
   const [ade, sister] = ({
     quran: ["reading", "out"],

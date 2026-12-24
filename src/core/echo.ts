@@ -39,6 +39,7 @@ export const createEar = (context: AudioContext, heard: (sound: Float32Array) =>
   let loudFor = 0;
   let floor = 0.004;
   let level = 0;
+  let loudness = 0;
   const { sampleRate } = context;
 
   const forget = (): void => {
@@ -47,11 +48,12 @@ export const createEar = (context: AudioContext, heard: (sound: Float32Array) =>
     quietFor = loudFor = 0;
   };
   const take = (part: Float32Array): void => {
-    if (deaf) return;
     const seconds = part.length / sampleRate;
     let sum = 0;
     for (const s of part) sum += s * s;
     const now = Math.sqrt(sum / part.length);
+    loudness += (Math.min(now * 9, 1) - loudness) * 0.45;
+    if (deaf) return;
     level += (Math.min(now * 9, 1) - level) * 0.45;
     if (!speaking) floor += (Math.min(now, 0.03) - floor) * (now < floor ? 0.2 : 0.01);
     const loud = now > Math.max(floor * 3.2, 0.010);
@@ -86,7 +88,7 @@ export const createEar = (context: AudioContext, heard: (sound: Float32Array) =>
     node?.port.close();
     node?.disconnect();
     stream = source = node = null;
-    level = 0;
+    level = loudness = 0;
     forget();
   };
 
@@ -127,6 +129,10 @@ export const createEar = (context: AudioContext, heard: (sound: Float32Array) =>
     },
     get level(): number {
       return level;
+    },
+    /** How loud it is, even while nothing said is being listened to. */
+    get loud(): number {
+      return loudness;
     },
     set deaf(to: boolean) {
       if (to !== deaf) forget();

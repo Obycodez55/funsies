@@ -165,7 +165,7 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
       }
       if (below) sea.feel(dt, zoom === null ? [seen[0] ?? null, seen[1] ?? null] : [null, null]);
       const over = settled && hand && !grip ? sea.over(hand.x, hand.y) : null;
-      const alive = over === "jelly" || over === "octopus" || over === "whale";
+      const alive = over === "jelly" || over === "octopus" || over === "whale" || over === "danfo";
       const open = !holding && zoom === null && hand !== null;
       // A mouse left lying still is still a mouse.
       const waiting = sea.stolen === "arrow" && !pointer && !seen.some(Boolean);
@@ -203,6 +203,7 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
         } else if (command.type === "home") sea.home();
         else if (command.type === "touch" && command.thing === "basket") sea.call();
         else if (command.type === "touch" && command.thing === "dolphin") sea.summon();
+        else if (command.type === "touch" && command.thing === "danfo") sea.honk();
         else if (command.type === "touch") {
           sea.touch(next++);
           skills.push("touch");
