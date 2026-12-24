@@ -665,6 +665,46 @@ export const addKite = (stock: Stock, place: Matrix4): void => {
 /** Where it hangs until the wind is right. */
 export const KITE_AT = spot(-ROOM.half + 0.5, 11, -26, 0, Math.PI / 2, 0.2);
 
+/** His telescope: how high it turns, and how far the tube reaches behind and in front of that. */
+export const SCOPE = { high: FLOOR + 14.2, back: 5.6, front: 6.2 };
+/** Where it stands, which a narrow screen moves. */
+export const scopeAt = { x: 16.6, z: -42.5 };
+/** Three legs, about the origin. */
+export const tripod = (stock: Stock): void => {
+  const top = SCOPE.high - 1.5;
+  const tall = top - FLOOR;
+  for (const turn of [0.5, 2.6, 4.7]) {
+    const out = 3.1;
+    const long = Math.hypot(tall, out);
+    const place = new Matrix4().makeRotationY(turn).multiply(spot(0, top - tall / 2, out / 2 + 0.35, -Math.atan2(out, tall), 0, 0));
+    plank(stock, 0.55, long, 0.55, place, 0x7b4a26);
+    stock.add(new CylinderGeometry(0.24, 0.12, 0.7, 10), new Matrix4().makeRotationY(turn).multiply(spot(0, FLOOR + 0.35, out + 0.3, -Math.atan2(out, tall), 0, 0)), 0xb98a3c, KIND.brass);
+    // A brace from each leg to the middle.
+    plank(stock, 0.26, 0.26, 1.9, new Matrix4().makeRotationY(turn).multiply(spot(0, FLOOR + tall * 0.42, 1.1, 0, 0, 0)), 0x6b4629);
+  }
+  stock.add(new CylinderGeometry(0.2, 0.2, tall * 0.62, 10), spot(0, top - tall * 0.31, 0), 0xb98a3c, KIND.brass);
+  stock.add(turned([[0, -0.5], [0.85, -0.45], [0.95, 0], [0.8, 0.3], [0.42, 0.5], [0.38, 1.0], [0, 1.0]], 24), spot(0, top, 0), 0xb98a3c, KIND.brass);
+};
+/** The tube, turning about the origin: the end you look in is towards you. */
+export const addTelescope = (stock: Stock): void => {
+  const along = spot(0, 0, 0, -Math.PI / 2);
+  const { back, front } = SCOPE;
+  const brass = (points: Array<[number, number]>): void => stock.add(turned(points, 32), along, 0xc3913c, KIND.brass);
+  stock.add(turned([[0.98, -1.6], [1.12, front - 1.1]], 32), along, 0x7c2f1d, KIND.wood);
+  // Two drawn tubes, each going into the next, and the cup for your eye.
+  brass([[0.62, -back + 0.7], [0.62, -3.2]]);
+  brass([[0.62, -3.35], [0.78, -3.35], [0.8, -3.2], [0.8, -1.6]]);
+  for (const [y, r, wide] of [[-1.6, 1.0, 0.4], [1.1, 1.05, 0.28], [front - 1.1, 1.14, 0.3]] as const) brass([[r - 0.05, y - wide], [r + 0.13, y - wide + 0.05], [r + 0.13, y + wide - 0.05], [r - 0.05, y + wide]]);
+  brass([[1.12, front - 1.0], [1.14, front - 0.2], [1.34, front - 0.05], [1.34, front], [1.05, front], [1.05, front - 0.6]]);
+  stock.add(turned([[0.3, -back + 0.25], [0.42, -back], [0.86, -back], [0.92, -back + 0.12], [0.7, -back + 0.75], [0.6, -back + 0.8]], 28), along, 0x2a1a14, KIND.clay);
+  // Dark glass at either end.
+  stock.add(turned([[0, -back + 0.24], [0.32, -back + 0.24]], 20), along, 0x1b3350, KIND.brass);
+  stock.add(turned([[0, front - 0.45], [1.08, front - 0.55]], 24), along, 0x1b3350, KIND.brass);
+  // What it turns in, and the knob that sharpens it.
+  stock.add(new SphereGeometry(0.52, 16, 12), spot(0, -1.25, 0), 0xb98a3c, KIND.brass);
+  stock.add(new CylinderGeometry(0.34, 0.34, 0.5, 14), spot(0.95, 0, 2.6, 0, 0, Math.PI / 2), 0xb98a3c, KIND.brass);
+};
+
 /** What the rest of the room is used for: a chest of their things, her low table, and a game chalked on the boards. */
 export const SUWE = { x: 9.4, z: -39, step: 4.2 };
 const corners = (stock: Stock): void => {

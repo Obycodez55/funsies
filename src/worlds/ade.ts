@@ -11,7 +11,7 @@ export type Side = "R" | "L";
 export type Act =
   | "idle" | "hello" | "nose" | "tummy" | "offer" | "five" | "tickle" | "sulk" | "listen" | "speak"
   | "drum" | "read" | "sleep" | "reach" | "kick" | "header" | "eat" | "bird" | "octopus" | "wow" | "shrug" | "wake" | "gaze" | "kufi" | "pray" | "recite" | "walk" | "clap" | "draw" | "call" | "abed" | "stir"
-  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "dribble" | "cheer" | "cover" | "boo";
+  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "squint" | "dribble" | "cheer" | "cover" | "boo";
 
 /** Sounds he wants made: what, and how strongly. */
 export type Say = (what: RoomSound, strong: number, high?: number) => void;
@@ -415,6 +415,22 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       fidgets(p, dt);
       seeAt(6 * Math.sin(t * 0.23), 5 + 2 * Math.sin(t * 0.31), 60);
       p.smile = 0.2;
+      return t > strength;
+    },
+    squint: (p, t) => {
+      // One eye to the telescope and the other shut.
+      const go = between(t, 0.1, strength - 0.3, 0.5);
+      toward = "at";
+      if (watch) lookAt.copy(watch);
+      p.lean = 0.26 * go;
+      p.headZ = -0.10 * go;
+      p.lidL = 1.0 * go;
+      p.browR = 0.6 * go;
+      p.browL = -0.3 * go;
+      p.smile = 0.3 + 0.5 * smooth(2, 2.6, t);
+      p.mouth = 0.18 * between(t, 2, 3.2);
+      place("R", [lerp(2.6, 2.0, go), lerp(3, 7.0, go), lerp(2.0, 4.6, go)], [-0.3, 0.6, 0.75], [-0.9, 0, 0.1], 0.6, [1, -0.6, -0.2]);
+      p.shinL = 0.12 * Math.sin(t * 2.1);
       return t > strength;
     },
     hello: (p, t) => {

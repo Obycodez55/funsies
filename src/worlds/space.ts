@@ -1,4 +1,6 @@
 import {
+  AmbientLight,
+  BackSide,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -6,23 +8,29 @@ import {
   DoubleSide,
   Euler,
   Group,
+  HalfFloatType,
   HemisphereLight,
   ImageBitmapLoader,
   InstancedMesh,
+  Light,
   Material,
   Mesh,
+  MeshDepthMaterial,
   MeshStandardMaterial,
   Object3D,
-  Points,
+  PlaneGeometry,
   PointLight,
+  Points,
   PointsMaterial,
   Quaternion,
   RingGeometry,
+  Scene,
   SphereGeometry,
   SRGBColorSpace,
   Texture,
   Vector2,
   Vector3,
+  WebGLRenderTarget,
 } from "three";
 import type { PerspectiveCamera, WebGLRenderer } from "three";
 import { createCalls } from "../core/calls";
@@ -36,7 +44,7 @@ import { clamp, smooth } from "../shared/math";
 import { spun } from "../shared/dizzy";
 import { find } from "../shared/finds";
 import { spaceBloomProfile } from "../shared/postfx";
-import type { AppContext, Command, HandPose, SceneModule, Skill } from "../shared/types";
+import type { AppContext, Command, HandPose, SceneModule, Skill, ViewportSize } from "../shared/types";
 import { createBeacon, createEarthDive, EARTH_FACING } from "./earth-dive";
 import { blink } from "./fall-path";
 import { createPush } from "./push";
@@ -54,6 +62,7 @@ import { createTravel } from "./travel";
 import { createFidgets } from "./fidgets";
 import { createGoat, plainly } from "./goat";
 import { createSpaceSandal } from "./space-sandal";
+import { createCrossing, CROSSING_Z } from "./crossing";
 import { createSpaceDanfo, DANFO_Z } from "./space-danfo";
 import { createSpaceKite } from "./space-kite";
 import { createPluto } from "./space-pluto";
@@ -576,10 +585,13 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   goat.root.position.copy(goatUp).multiplyScalar(0.985);
   goat.root.scale.setScalar(0.5);
   moon.add(goat.root);
+  const crossing = createCrossing(danfo, goat, kite, halfViewAt(CROSSING_Z).w * 1.2 + 3);
+  foreground.add(crossing.path);
   const [goatAt, goatFacing] = [new Vector3(), new Vector3()];
   let goatSeen = 0;
   /** True once each time it comes round to face you, close enough to make out. */
   const meetGoat = (dt: number, camera: PerspectiveCamera): boolean => {
+    if (crossing.goatOut) return false;
     goat.root.getWorldPosition(goatAt);
     moon.getWorldPosition(goatFacing).sub(goatAt).negate().normalize();
     const facing = goatFacing.dot(goatAt.sub(camera.position).normalize().negate());
@@ -608,13 +620,14 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
   const flow = (dt: number, camera: PerspectiveCamera, hands: ReadonlyArray<HandPose | null> = [], holdingHole = false): number => {
     moveMoon(dt);
     bringBack(dt);
-    if (moon.visible) goat.update(dt, camera.position);
+    if (moon.visible || crossing.goatOut) goat.update(dt, camera.position);
     const movedX = travel.at.x - heroAt.x;
     // Going down, the belt must not climb over what you came to see, and it
     // makes room for a planet that has grown past it.
     const dropY = Math.max(travel.at.y - heroAt.y, -8) * 0.2 + Math.max(travel.zoom - 1, 0) * 4;
     kite.update(dt);
     danfo.update(dt, movedX, dropY);
+    crossing.update(dt, movedX, dropY);
     return belt.update(dt, {
       camera,
       hands,
@@ -791,6 +804,9 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     get atEarth(): boolean {
       return travel.nearness(earthStop) > 0.985;
     },
+    toEarth(): void {
+      travel.visit(earthStop);
+    },
     faceLight,
     /** The Moon and the belt keep going, whatever you are doing. */
     flow,
@@ -799,8 +815,17 @@ const createScene = (renderer: WebGLRenderer, software: boolean) => {
     get loaded(): boolean {
       return toLoad === 0;
     },
-    /** For the way back: Earth is already turned the right way. */
+    /** Through the telescope it is Saturn you come to. */
+    toSaturn(late: number | null): void {
+      travel.put(saturnStop);
+      if (late === null) crossing.stop();
+      else crossing.begin(late, travel.at.x - heroAt.x);
+    },
+    crossing,
+    /** For the way back: Earth is in the middle, already turned the right way. */
     settle(): void {
+      travel.put(earthStop);
+      earth.quaternion.copy(EARTH_FACING);
       earthWas.copy(EARTH_FACING);
       searching = 0;
     },
@@ -851,12 +876,68 @@ const SUNLIGHT = 2.3;
 /** How hard to push past the closest view of Earth before you fall, as zoom. */
 const PUSH_NEEDED = Math.log(1.75);
 
+/**
+ * three draws every shadow with one material of its own, built afresh for one thing, for many,
+ * for whatever has a picture on it, and again for whether the last picture had any lights.
+ * Coming up from somewhere without them, that would stop the first picture of space. So have
+ * each kind built in the background, then use it once on a tiny stage.
+ */
+const rehearseShadows = async ({ renderer, camera, build }: AppContext, group: Object3D, current: () => boolean): Promise<void> => {
+  const lights: Object3D[] = [];
+  group.traverse((object) => {
+    if (!(object instanceof Light)) return;
+    const light = object.clone(false);
+    if (light instanceof DirectionalLight) light.shadow.mapSize.set(4, 4);
+    lights.push(light);
+  });
+  const flat = new PlaneGeometry();
+  // The same as three's own, so it finds these when it looks for them. Kept, or they would go too.
+  const plain = new MeshDepthMaterial({ side: BackSide, shadowSide: BackSide });
+  const pictured = new MeshDepthMaterial({ side: BackSide, shadowSide: BackSide, map: new Texture() });
+  // In the first picture three knows something casts a shadow but has counted no lights. It never counts this kind.
+  const unlit = new AmbientLight(0x000000);
+  unlit.castShadow = true;
+  const kinds = [new InstancedMesh(flat, plain, 1), new Mesh(flat, plain), new Mesh(flat, pictured)];
+  for (const mesh of kinds) mesh.castShadow = true;
+  await build(new Group().add(...kinds, unlit));
+  await build(new Group().add(...kinds, ...lights));
+
+  const small = new WebGLRenderTarget(4, 4, { type: HalfFloatType });
+  for (const mesh of kinds) {
+    mesh.frustumCulled = false;
+    const stage = new Scene().add(mesh, ...lights);
+    // A stage has no lights in its first picture and has them in its second.
+    for (let picture = 0; picture < 2 && current(); picture++) {
+      const before = renderer.getRenderTarget();
+      renderer.setRenderTarget(small);
+      renderer.render(stage, camera);
+      renderer.setRenderTarget(before);
+      await new Promise((resolve) => window.setTimeout(resolve, 30));
+    }
+  }
+  for (const light of lights) if (light instanceof DirectionalLight) light.dispose();
+  small.dispose();
+};
+
 export interface SpaceWorld extends SceneModule {
+  /** Gets ready out of sight, instead of `init`, for someone who began further in. Asleep when it is done. */
+  follow(ctx: AppContext, size: ViewportSize): Promise<void>;
+  /** Move Earth to the middle. Says whether it is there. */
+  toEarth(): boolean;
+  /**
+   * Be at Saturn already. Something you know may go across it, `late` seconds later than it would
+   * through a clear sky; null for nothing at all.
+   */
+  toSaturn(late: number | null): void;
+  /** Something is going across Saturn. */
+  readonly crossing: boolean;
   sleep(asleep: boolean): void;
   /** Part-way down to Earth, 0 to 1. */
   depart(way: number): void;
   /** Still this far off, in cm, on the way in from the first page; `light` is how much of the sky shows. */
   approach(away: number, light: number): void;
+  /** How big everything is drawn, to fit the screen. */
+  readonly size: number;
   /** Every picture is here and ready to draw. */
   readonly ready: boolean;
 }
@@ -869,11 +950,12 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
   let grab: ReturnType<typeof createGrab> | null = null;
   let grabSwitch: ReturnType<typeof createGrabSwitch> | null = null;
   let presence = 0;
-  let cameraSettled = false;
   let way = 0;
   let away = 0;
   let light = 1;
   let approaching = false;
+  /** Has been in the scene, and can be drawn without stopping anything. */
+  let joined = false;
   let strain = 0;
   const push = createPush(PUSH_NEEDED);
   const earthWas = new Quaternion();
@@ -898,23 +980,70 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
     find("danfo");
   };
 
+  const make = (context: AppContext): ReturnType<typeof createScene> => {
+    ctx = context;
+    ctx.renderer.shadowMap.enabled = true;
+    const made = scene = createScene(ctx.renderer, ctx.software);
+    sound = createSpaceSound(ctx.audio, scene.places);
+    calls = ctx.audio.add(createCalls);
+    calls.rest(true);
+    grab = createGrab(scene.grabbables);
+    grabSwitch = createGrabSwitch();
+    return made;
+  };
+  const sleep = (asleep: boolean): void => {
+    if (!scene || !ctx) return;
+    scene.group.visible = !asleep;
+    grabSwitch?.hide(asleep);
+    if (!asleep) return;
+    scene.settle();
+    presence = 0;
+    sound?.hush();
+    ctx.renderer.domElement.style.cursor = "";
+  };
+
   return {
     init(context) {
-      ctx = context;
-      ctx.renderer.shadowMap.enabled = true;
-      ctx.setBloom(spaceBloomProfile);
-      scene = createScene(ctx.renderer, ctx.software);
-      ctx.scene.add(scene.group);
-      sound = createSpaceSound(ctx.audio, scene.places);
-      calls = ctx.audio.add(createCalls);
-      calls.rest(true);
-      grab = createGrab(scene.grabbables);
-      grabSwitch = createGrabSwitch();
-      return scene.ready;
+      const made = make(context);
+      context.setBloom(spaceBloomProfile);
+      context.scene.add(made.group);
+      joined = true;
+      return made.ready;
+    },
+
+    async follow(context, size) {
+      const made = make(context);
+      this.resize(size);
+      grabSwitch?.hide(true);
+      await made.ready;
+      // Not in the scene yet, or its lights would fall on where you are.
+      if (scene === made) await rehearseShadows(context, made.group, () => scene === made);
+      if (scene === made) await context.warm(made.group);
+      if (scene !== made) return;
+      sleep(true);
+      context.scene.add(made.group);
+      joined = true;
+    },
+
+    toEarth() {
+      scene?.toEarth();
+      return scene?.atEarth ?? false;
+    },
+
+    toSaturn(late) {
+      scene?.toSaturn(late);
+    },
+
+    get crossing() {
+      return scene?.crossing.showing ?? false;
     },
 
     get ready() {
-      return scene !== null && scene.loaded;
+      return joined && scene !== null && scene.loaded;
+    },
+
+    get size() {
+      return scene?.group.scale.x ?? 1;
     },
 
     approach(to, showing) {
@@ -926,10 +1055,6 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
     update(dt, { trackerStatus, hands, pointer = false, active = false, commands = [] }) {
       const done: Skill[] = [];
       scene?.update(dt);
-      if (!cameraSettled && trackerStatus !== "idle" && trackerStatus !== "initializing") {
-        cameraSettled = true;
-        ctx?.audio.cameraSettled();
-      }
 
       // Sound swells when you arrive and falls away when you leave.
       const here = (trackerStatus !== "no-face" || active) && way < 0.25 && away < 3000;
@@ -1027,16 +1152,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
       way = to;
     },
 
-    sleep(asleep) {
-      if (!scene || !ctx) return;
-      scene.group.visible = !asleep;
-      grabSwitch?.hide(asleep);
-      if (!asleep) return;
-      scene.settle();
-      presence = 0;
-      sound?.hush();
-      ctx.renderer.domElement.style.cursor = "";
-    },
+    sleep,
 
     resize(size) {
       const screen = physicalScreenCm(size);

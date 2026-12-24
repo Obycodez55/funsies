@@ -36,6 +36,10 @@ export const createSpaceKite = () => {
       const reach = (1.5 * camera.projectionMatrix.elements[5]!) / Math.max(camera.position.z - spot.z, 1);
       return Math.hypot((seen.x - x) * camera.projectionMatrix.elements[5]! / camera.projectionMatrix.elements[0]!, seen.y - y) < reach && spot.z > -60;
     },
+    /** Round to one side of Saturn, to come across the front of it in a few seconds, and `late` more. */
+    cue(late: number): void {
+      time = ((0.9 - 1.3) / (Math.PI * 2)) * ROUND + ROUND - late;
+    },
     loop(): void {
       if (looping >= LOOP) looping = 0;
     },

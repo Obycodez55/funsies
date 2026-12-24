@@ -1,7 +1,8 @@
-import type { Vector3 } from "three";
+import { Mesh, PlaneGeometry, type Vector3 } from "three";
 import { createWindEngine } from "../core/wind-sound";
 import type { Voice } from "../core/audio";
 import { clamp, smooth } from "../shared/math";
+import type { Where } from "../shared/places";
 import type { AppContext, FrameState, SceneModule, Skill } from "../shared/types";
 import { createArrival } from "./arrival";
 import { createClouds } from "./clouds";
@@ -9,10 +10,12 @@ import { COVERED_AT, createRig } from "./fall-path";
 import { createGestures, type Gestures } from "./gestures";
 import { createHandCursors } from "./hand-cursors";
 import type { Dive } from "./dive";
+import { CLEAR_SECONDS, createEyepiece } from "./eyepiece";
 import { ISLAND_GUIDE, SEA_GUIDE, SPACE_GUIDE } from "./guides";
 import type { createIslandWorld, Grip } from "./island";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
+import { spaceBloomProfile } from "../shared/postfx";
 import { createSpaceWorld } from "./space";
 import type { WayIn } from "./way-in";
 import { physicalScreenCm } from "../core/camera";
@@ -27,11 +30,28 @@ const TURN_NEEDED = Math.log(1.25);
 const PREPARE_AFTER_SECONDS = 2.5;
 /** If its code could not be fetched, how long before trying again. */
 const RETRY_SECONDS = 5;
+/** Putting your eye to the telescope: the room goes dark, and is let go of a piece at a time once you are through. */
+const CLOSING_SECONDS = 0.5;
+const OPENING_SECONDS = 0.6;
+/** A slow frame, while things are drawn for the first time in the dark. */
+const SLOW_FRAME = 0.045;
+const PEER_AFTER_SECONDS = 1;
 const fetchBeyond = () => import("./beyond");
 /** On the way in: how long to stay among the stars for the camera question, and for a slow connection. */
 const ANSWER_SECONDS = 12;
 const LOADING_SECONDS = 20;
 const FAR_OFF = 9000;
+/** By a link, the stars go dark over this much of the way in, and it changes over behind them. */
+const DARK_FROM = 0.34;
+const DARK_BY = 0.5;
+/** Then the first pictures are drawn in the dark, until they come on time or this long is up. */
+const STEADY_FRAMES = 4;
+const STEADY_SECONDS = 1.5;
+const LIFT_SECONDS = 0.8;
+/** Space follows on once you have had a moment to look round. */
+const SPACE_AFTER_SECONDS = 1.5;
+const LINGER_SECONDS = 1.5;
+const SEA_LIMIT_SECONDS = 12;
 /** Dragging right across the view moves the time this many hours. */
 const HOURS_ACROSS = 9;
 /** A drag right across takes you this far round, in radians, and from top to bottom this far up. */
@@ -54,8 +74,8 @@ const CLICK_SECONDS = 0.6;
 /** A press that comes too soon still counts for this long. */
 const REMEMBER_SECONDS = 4;
 
-/** Space and the island, and the fall between them. */
-export const createJourney = (fromFirstPage = false): SceneModule => {
+/** Space and the island, and the fall between them. `start` is where a link brings you. */
+export const createJourney = (fromFirstPage = false, start: Where = "space"): SceneModule => {
   let ctx: AppContext | null = null;
   let size = { width: 1, height: 1, dpr: 1 };
   let ready = false;
@@ -63,6 +83,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let age = 0;
   let retryAt = 0;
   let fetching = false;
+  let cameraSettled = false;
   /** When you last asked to go down before it was ready. */
   let askedAt = -Infinity;
 
@@ -86,7 +107,13 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let strain = 0;
   let below = false;
   /** Coming in from the first page; null once you are here. */
-  let arrival = fromFirstPage ? createArrival() : null;
+  let arrival = fromFirstPage || start !== "space" ? createArrival() : null;
+  /** Somewhere the browser's own buttons asked for, until you are on the way there. */
+  let wanted: Where | null = null;
+  /** Came by a link, and the light hasn't come up yet: how dark it still is. */
+  let landing: { dark: number; age: number; steady: number; off: boolean } | null = null;
+  /** Began further in, so space has yet to be made. */
+  let spaceless = start !== "space";
   let answered = (): boolean => true;
   let onArrived = (): void => {};
   let waited = 0;
@@ -315,12 +342,103 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     strain += ((travelling ? 0 : pulled) - strain) * (1 - Math.exp(-dt / 0.12));
     if (pulled === 1 || (travelling && turnPull > TURN_NEEDED)) out = true;
     if (travelling && turnPull < -TURN_NEEDED) passage.go(1);
-    if (out) {
-      if (passage.way === 1) left = true;
-      passage.go(-1);
-      pull.reset();
-      turnPull = 0;
+    if (out) goHome();
+  };
+  const goHome = (): void => {
+    pull.reset();
+    turnPull = 0;
+    // Came by a link, and space isn't here yet. It won't be long.
+    if (!space.ready) {
+      wanted = "space";
+      return;
     }
+    if (passage.way === 1) left = true;
+    passage.go(-1);
+  };
+
+  const heading = (): Where => (!passage.bound ? "space" : dive?.bound ? "sea" : wayIn?.bound ? "room" : "island");
+  /** One step at a time towards somewhere the browser asked for. */
+  const seek = ({ commands = [], hands = [] }: FrameState): void => {
+    if (!wanted) return;
+    // Do something yourself, and that is what you want instead.
+    const goingOut = commands.every((command) => command.type === "back" || (command.type === "zoom" && command.by < 1));
+    if (hands.some((hand) => hand?.pinching) || (commands.length > 0 && !(wanted === "space" && goingOut))) wanted = null;
+    if (wanted === null || heading() === wanted) {
+      wanted = null;
+      return;
+    }
+    if (!passage.bound) {
+      if (passage.way > 0 || (ready && space.toEarth())) passage.go(1);
+    } else if (dive?.bound) dive.leave();
+    else if (wayIn?.bound) wayIn.leave();
+    else if (dive?.active) {
+      // Halfway out of the water, it can turn round. For anywhere else, come up first.
+      if (wanted === "sea") dive.start(null);
+    } else if (wayIn?.active) {
+      if (wanted === "room") wayIn.start();
+    } else if (wanted === "space") {
+      if (space.ready) goHome();
+    } else if (passage.way < 1 || passage.travelling) return;
+    else if (wanted === "sea") {
+      if (dive?.ready) dive.start(null);
+      else void dive?.prepare();
+    } else if (wayIn?.ready) wayIn.start();
+    else void wayIn?.prepare();
+  };
+
+  /** What a link needs before you can arrive: the island, then whatever is past it. */
+  const prepareStart = async (): Promise<void> => {
+    await prepare();
+    if (start === "sea") await dive?.prepare();
+    else if (start === "room") await wayIn?.prepare();
+    startReady = ready;
+  };
+  let startReady = false;
+  const bringSpace = (): void => {
+    if (!ctx || !spaceless) return;
+    spaceless = false;
+    space.follow(ctx, size).catch((error: unknown) => console.error("[journey] space could not be made ready:", error));
+  };
+  let lingered = 0;
+  /** By a link: the dark and the stars, then the last of the way to wherever it goes. */
+  const comeByLink = (dt: number): void => {
+    if (!arrival || !ctx) return;
+    if (!ready && !preparing && retryAt > 0 && age > retryAt) void prepareStart();
+    if (arrival.going) waited += dt;
+    // Still reading the first page with everything ready: nobody will notice space being made now.
+    else if (startReady && (lingered += dt) > LINGER_SECONDS) bringSpace();
+    arrival.update(dt, !startReady || (!answered() && waited < ANSWER_SECONDS));
+    const dark = smooth(DARK_FROM, DARK_BY, arrival.along);
+    passage.cover(dark);
+    wind?.rest(arrival.speed < 0.01);
+    wind?.playing?.update(dt, { rush: arrival.speed * 0.45 * (1 - dark), muffle: 0.9 });
+    if (arrival.along < DARK_BY) return;
+    arrival.dispose();
+    arrival = null;
+    age = 0;
+    // To the island you come out of the cloud. Anywhere else begins with the island in front of you.
+    passage.jump(start === "island" && !passage.fades ? COVERED_AT : 1);
+    swap(true);
+    landing = { dark: 1, age: 0, steady: 0, off: false };
+  };
+  /** The first pictures are drawn in the dark, then you set off as the light comes up. */
+  const land = (dt: number): void => {
+    if (!landing) return;
+    landing.age += dt;
+    if (!landing.off) {
+      landing.steady = dt < 0.03 ? landing.steady + 1 : 0;
+      if (landing.steady < STEADY_FRAMES && landing.age < STEADY_SECONDS) return;
+      landing.off = true;
+      if (start === "sea") dive?.arrive();
+      else if (start === "room") wayIn?.arrive();
+      else passage.go(1);
+      return;
+    }
+    landing.dark = Math.max(landing.dark - dt / LIFT_SECONDS, 0);
+    if (landing.dark > 0 || passage.travelling || dive?.travelling || wayIn?.travelling) return;
+    landing = null;
+    age = 0;
+    onArrived();
   };
 
   const NOTHING: FrameState = { rawHeadPose: null, headPose: null, trackerStatus: "idle" };
@@ -357,6 +475,111 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let wasUnder = false;
   let wasIn = false;
 
+  let eyepiece: ReturnType<typeof createEyepiece> | null = null;
+  let eyeReady = false;
+  let insideFor = 0;
+  /** At the telescope, or on the way to it or back: how dark it is, and how long that has gone on smoothly. */
+  let eyeing: { stage: "closing" | "waking" | "looking" | "opening"; dark: number; age: number; steady: number } | null = null;
+  /** What is left of the ground to let go of, now that you are in space. */
+  const leftovers: Array<() => void> = [];
+
+  const prepareEyepiece = async (): Promise<void> => {
+    if (!ctx || eyepiece) return;
+    eyepiece = createEyepiece();
+    const glass = new Mesh(new PlaneGeometry(2, 2), eyepiece.material);
+    glass.frustumCulled = false;
+    await ctx.warm(glass);
+    glass.geometry.dispose();
+    eyeReady = true;
+  };
+  /** Drawn on time in the dark for long enough to show. */
+  const steadied = (dt: number): boolean => {
+    if (!eyeing) return true;
+    eyeing.age += dt;
+    eyeing.steady = dt > 0 && dt < SLOW_FRAME ? eyeing.steady + 1 : 0;
+    return eyeing.steady >= STEADY_FRAMES || eyeing.age > STEADY_SECONDS;
+  };
+  /** From the room to the telescope and through it. True while there is nothing else to draw. */
+  const lookThrough = (dt: number, state: FrameState): boolean => {
+    if (!ctx) return false;
+    insideFor = wayIn?.inside && !wayIn.travelling ? insideFor + dt : 0;
+    if (insideFor > PEER_AFTER_SECONDS) void prepareEyepiece();
+    if (!eyeing) {
+      if (!wayIn?.peering || wayIn.travelling) return false;
+      void prepareEyepiece();
+      bringSpace();
+      // Came by a link, and space isn't here yet. It won't be long.
+      if (!eyeReady || !space.ready) return false;
+      eyeing = { stage: "closing", dark: 0, age: 0, steady: 0 };
+    }
+    if (eyeing.stage === "closing") {
+      eyeing.dark = Math.min(eyeing.dark + dt / CLOSING_SECONDS, 1);
+      if (eyeing.dark < 1) return false;
+      passage.cover(1);
+      const { air, quiet } = wayIn!;
+      wayIn!.away(true);
+      space.sleep(false);
+      space.depart(0);
+      // Nothing plays about while he is praying, reading or asleep.
+      space.toSaturn(quiet ? null : Math.max(air.day, air.rain) > 0.05 ? CLEAR_SECONDS : 0);
+      ctx.setBloom(spaceBloomProfile);
+      ctx.setGrade(null);
+      eyepiece!.look(air);
+      eyeing = { stage: "waking", dark: 1, age: 0, steady: 0 };
+    }
+    if (eyeing.stage === "opening") {
+      if (eyeing.dark === 1 && !steadied(dt)) return false;
+      eyeing.dark = Math.max(eyeing.dark - dt / OPENING_SECONDS, 0);
+      if (eyeing.dark === 0) eyeing = null;
+      return false;
+    }
+    const waking = eyeing.stage === "waking";
+    // The browser's own buttons ask for somewhere else: out one way, or the other.
+    const { commands = [] } = state;
+    const asked = wanted === null || wanted === "room" ? commands : [...commands, { type: wanted === "space" ? "enter" as const : "back" as const }];
+    if (wanted === "room") wanted = null;
+    const meant = gestures.update(dt, state.hands ?? [], window.innerWidth / window.innerHeight, "hold");
+    space.approach(eyepiece!.away, eyepiece!.glow);
+    space.update(dt, { ...NOTHING, trackerStatus: state.trackerStatus, active: true });
+    const done = eyepiece!.update(waking ? 0 : dt, ctx.camera, space.size, waking ? NOTHING : { ...state, commands: asked }, meant);
+    if (done === "through") {
+      space.approach(0, 1);
+      ctx.setLens(null);
+      eyeing = null;
+      comeOut();
+      return true;
+    }
+    if (done === "left") {
+      space.approach(0, 1);
+      ctx.setLens(null);
+      space.sleep(true);
+      passage.cover(1);
+      wayIn?.away(false);
+      eyeing = { stage: "opening", dark: 1, age: 0, steady: 0 };
+      return true;
+    }
+    ctx.setLens(eyepiece!.material, eyepiece!.part);
+    if (waking && steadied(dt)) {
+      eyeing.stage = "looking";
+      passage.cover(0);
+    }
+    return true;
+  };
+  /** Out among the planets, with everything below still to be let go of, a piece a frame so that none of it shows. */
+  const comeOut = (): void => {
+    passage.jump(0);
+    below = false;
+    ready = false;
+    age = 0;
+    left = true;
+    wanted = null;
+    wasIn = false;
+    island?.sleep(true);
+    const [sea, room, land] = [dive, wayIn, island];
+    dive = wayIn = island = null;
+    leftovers.push(() => sea?.dispose(), () => room?.dispose(), () => land?.dispose());
+  };
+
   const swap = (toBelow: boolean): void => {
     below = toBelow;
     space.sleep(toBelow);
@@ -366,9 +589,16 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   return {
     init(context) {
       ctx = context;
-      const painted = space.init(context);
       wind = context.audio.add(createWindEngine);
       wind.rest(true);
+      if (spaceless) {
+        context.renderer.shadowMap.enabled = true;
+        context.setBloom(spaceBloomProfile);
+        context.scene.add(arrival!.mesh);
+        if (!fromFirstPage) arrival!.go();
+        return prepareStart();
+      }
+      const painted = space.init(context);
       if (!arrival) return painted;
       context.scene.add(arrival.mesh);
       space.approach(FAR_OFF, 0);
@@ -382,12 +612,19 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       arrival.go();
     },
 
+    get place() {
+      return wanted ?? (arrival || (landing && !landing.off) ? start : heading());
+    },
+    go(to) {
+      wanted = to;
+    },
+
     get guide() {
       return wayIn?.inside ? wayIn.guide : dive?.below ? SEA_GUIDE : below ? ISLAND_GUIDE : SPACE_GUIDE;
     },
 
     get moving() {
-      return passage.travelling || arrival?.going === true || (below && (wayIn?.active ? wayIn.moving : dive?.below ? dive.moving : island?.moving === true || dive?.moving === true));
+      return passage.travelling || arrival?.going === true || landing !== null || (eyeing !== null && (!eyepiece?.resting || space.crossing)) || (below && (wayIn?.active ? wayIn.moving : dive?.below ? dive.moving : island?.moving === true || dive?.moving === true));
     },
     get offers() {
       if (passage.travelling) return null;
@@ -396,34 +633,54 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     },
 
     get quiet() {
-      return passage.travelling || dive?.travelling === true || wayIn?.travelling === true || (wayIn?.inside === true && wayIn.quiet) || arrival !== null;
+      return passage.travelling || dive?.travelling === true || wayIn?.travelling === true || (wayIn?.inside === true && wayIn.quiet) || arrival !== null || landing !== null || eyeing !== null;
     },
 
     update(dt, state): Skill[] | void {
       if (!ctx) return;
       age += dt;
       clock.value += dt;
+      if (!cameraSettled && state.trackerStatus !== "idle" && state.trackerStatus !== "initializing") {
+        cameraSettled = true;
+        ctx.audio.cameraSettled();
+      }
       if (!fetching && space.ready) {
         // Nothing else is coming in now, so this can. If it fails, `prepare` asks again.
         fetching = true;
         fetchBeyond().catch(() => undefined);
       }
+      if (arrival && start !== "space") return comeByLink(dt);
       if (arrival) {
         // Nothing moves while you read the first page, so use the time.
         if (!arrival.going && space.ready && !ready && !preparing && age > Math.max(PREPARE_AFTER_SECONDS, retryAt)) void prepare();
         return comeIn(dt, state);
       }
-      const asked = clock.value - askedAt < REMEMBER_SECONDS;
+      // Not all at once, and not while anything is coming in.
+      if (leftovers.length > 0 && age > 0.3) {
+        leftovers.shift()!();
+        age = leftovers.length > 0 ? 0.15 : 0;
+      }
+      if (lookThrough(dt, state)) return;
+      // Nothing you do counts while it is going dark, or getting light again.
+      if (eyeing) state = { ...state, hands: [], commands: [] };
+      // On the island the sea comes first, then space, then the room, so none of them trips over another.
+      const seaFirst = heading() === "island" && !dive?.ready && age < SEA_LIMIT_SECONDS;
+      if (spaceless && !landing && ((age > SPACE_AFTER_SECONDS && !seaFirst) || wanted === "space")) bringSpace();
+      if (landing) land(dt);
+      else if (!eyeing) seek(state);
+      const asked = wanted !== null || clock.value - askedAt < REMEMBER_SECONDS;
       if (!ready && !preparing && age > Math.max(asked ? 0 : PREPARE_AFTER_SECONDS, retryAt)) void prepare();
       if (state.commands?.some(({ type }) => type !== "enter" && type !== "visit")) askedAt = -Infinity;
-      else if (ready && asked) {
+      else if (ready && clock.value - askedAt < REMEMBER_SECONDS) {
         askedAt = -Infinity;
         passage.go(1);
       }
 
       if (passage.way === 0 && !passage.travelling) {
         space.depart(0);
-        return space.update(dt, state);
+        const came: Skill[] = left ? ["leave"] : [];
+        left = false;
+        return [...came, ...(space.update(dt, state) ?? [])];
       }
 
       steer(dt, state);
@@ -445,7 +702,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       if (below) {
         island!.arrive(lifted, shake);
         const learned = dive?.update(dt, way === 1 && !passage.travelling && !dive.active && !wayIn?.active) ?? [];
-        learned.push(...(wayIn?.update(dt, way === 1 && !passage.travelling && !wayIn.active && !dive?.active, dive?.ready ?? true) ?? []));
+        learned.push(...(wayIn?.update(dt, way === 1 && !passage.travelling && !wayIn.active && !dive?.active, (dive?.ready ?? true) && space.ready) ?? []));
         island!.update(dt, watching);
         dive?.draw(dt);
         wayIn?.draw(dt, state);
@@ -471,7 +728,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
           through ? smooth(COVERED_AT - 0.09, COVERED_AT - 0.015, seen) * (1 - smooth(COVERED_AT + 0.015, COVERED_AT + 0.09, seen)) : 0,
         );
       }
-      passage.cover(fade);
+      passage.cover(Math.max(fade, landing ? smooth(0, 1, landing.dark) : eyeing ? smooth(0, 1, eyeing.dark) : 0));
 
       const speed = Math.abs(passage.speed);
       wind?.rest(way === 0 || (way === 1 && !passage.travelling));
@@ -522,6 +779,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       dive?.dispose();
       wayIn?.dispose();
       island?.dispose();
+      eyepiece?.dispose();
+      leftovers.forEach((letGo) => letGo());
       clouds?.dispose();
       wind?.dispose();
     },

@@ -29,6 +29,10 @@ export const createPassage = (seconds: number, coveredAt: number) => {
     get speed(): number {
       return speed;
     },
+    /** You are through, or on your way there. */
+    get bound(): boolean {
+      return heading > 0 || (heading === 0 && way === 1);
+    },
     get travelling(): boolean {
       return heading !== 0;
     },
@@ -37,6 +41,11 @@ export const createPassage = (seconds: number, coveredAt: number) => {
     },
     go(direction: 1 | -1): void {
       if (direction === 1 ? way < 1 : way > 0) heading = direction;
+    },
+    /** Be this far along already, at rest. */
+    jump(to: number): void {
+      way = to;
+      heading = speed = 0;
     },
     update(dt: number): void {
       if (heading === 0) return;

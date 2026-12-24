@@ -68,10 +68,13 @@ export const createSpaceDanfo = (view: { w: number; h: number }) => {
 
   let from = 0;
 
-  const set = (movedX: number): void => {
+  /** Somebody else is saying where it goes. */
+  let led = false;
+
+  const set = (movedX: number, towards: number): void => {
     from = movedX;
     way = 0;
-    going = Math.random() < 0.75 ? 1 : -1;
+    going = towards;
     danfo.position.set(0, 0, 0);
     danfo.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), going > 0 ? -0.42 : Math.PI + 0.42);
     danfo.quaternion.multiply(turn.setFromAxisAngle(new Vector3(0, 0, 1), 0.18));
@@ -83,6 +86,15 @@ export const createSpaceDanfo = (view: { w: number; h: number }) => {
     object: danfo,
     /** Out of sight for now. */
     away: (): boolean => !root.visible,
+    /** Across the telescope's view, wherever `root` is put, until told to leave. */
+    cross(towards: number): void {
+      set(0, towards);
+      led = true;
+    },
+    leave(): void {
+      led = root.visible = false;
+      wait = BETWEEN[0];
+    },
     /** It heard you. */
     hoot(): void {
       hurry = 2.4;
@@ -92,16 +104,16 @@ export const createSpaceDanfo = (view: { w: number; h: number }) => {
       time += dt;
       hurry -= dt;
       if (!root.visible) {
-        if ((wait -= dt) < 0) set(movedX);
+        if ((wait -= dt) < 0) set(movedX, Math.random() < 0.75 ? 1 : -1);
         return;
       }
-      way += dt / CROSSING;
+      if (!led) way += dt / CROSSING;
       if (way > 1) {
         root.visible = false;
         wait = BETWEEN[0] + (BETWEEN[1] - BETWEEN[0]) * Math.random();
         return;
       }
-      root.position.set(going * far * (way * 2 - 1) + from - movedX, -view.h * 0.76 - dropY + 0.6 * Math.sin(way * 9), DANFO_Z);
+      if (!led) root.position.set(going * far * (way * 2 - 1) + from - movedX, -view.h * 0.76 - dropY + 0.6 * Math.sin(way * 9), DANFO_Z);
       // It rolls over, very slowly, as if this were nothing out of the ordinary.
       danfo.quaternion.premultiply(turn.setFromAxisAngle(slow, 0.055 * dt));
       const beat = hurry > 0 ? 5 : 1.35;

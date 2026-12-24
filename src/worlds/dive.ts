@@ -1,4 +1,4 @@
-import { Mesh, PlaneGeometry, Vector3 } from "three";
+import { Mesh, PlaneGeometry, type Texture, Vector3 } from "three";
 import { physicalScreenCm } from "../core/camera";
 import { createBreather } from "../shared/breathe";
 import { IS_TOUCH } from "../shared/device";
@@ -62,11 +62,10 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
   let next = 0;
   let skills: Skill[] = [];
 
-  const make = async (): Promise<void> => {
-    if (making || !island.waves) return;
+  const makeIt = async (waves: Texture): Promise<void> => {
     making = true;
     const breathe = createBreather();
-    await sea.init(ctx, island.waves, breathe);
+    await sea.init(ctx, waves, breathe);
     if (gone) return sea.dispose();
     sea.sleep(true);
     sea.resize(size);
@@ -83,6 +82,9 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
     ready = true;
     island.lure(true);
   };
+
+  let made: Promise<void> | null = null;
+  const make = (): Promise<void> => (island.waves ? made ??= makeIt(island.waves) : Promise.resolve());
 
   const start = (at: Vector3 | null): void => {
     if (!ready) {
@@ -110,6 +112,10 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
     get active(): boolean {
       return passage.way > 0 || passage.travelling;
     },
+    /** In the water, or on the way in. */
+    get bound(): boolean {
+      return passage.bound;
+    },
     get ready(): boolean {
       return ready;
     },
@@ -127,6 +133,14 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
       return strain;
     },
     start,
+    leave,
+    /** Have the sea ready without waiting for things to settle. */
+    prepare: make,
+    /** Come straight in from the first page. */
+    arrive(): void {
+      start(null);
+      if (passage.fades && ready) passage.jump(1);
+    },
     /** Leaning on the water, as close as you can come. Goes in once you have leaned hard enough. */
     press(by: number, at: { x: number; y: number }, held = false): void {
       if (held) into.hold(by);

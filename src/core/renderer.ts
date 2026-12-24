@@ -10,6 +10,7 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
+  type Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
@@ -165,9 +166,12 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   /** Something laid over the scene for a while, such as water on the glass, and what it is drawn into. */
   let lens: ShaderMaterial | null = null;
   let lensTarget: WebGLRenderTarget | null = null;
+  /** All of the scene it shows, if that isn't everything. */
+  let lensPart: Vector4 | null = null;
   const lensQuad = new FullScreenQuad();
-  const setLens: AppContext["setLens"] = (material) => {
+  const setLens: AppContext["setLens"] = (material, part) => {
     lens = material;
+    lensPart = part ?? null;
     if (material) return;
     lensTarget?.dispose();
     lensTarget = null;
@@ -176,6 +180,12 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const draw = (): void => {
     const glowing = bloomOn && quality.rung.bloom;
     finish.uniforms.uBloom!.value = glowing ? 1 : 0;
+    sceneTarget.scissorTest = lensPart !== null;
+    if (lensPart) {
+      const { width, height } = sceneTarget;
+      const [left, bottom] = [Math.floor(lensPart.x * width), Math.floor(lensPart.y * height)];
+      sceneTarget.scissor.set(left, bottom, Math.ceil((lensPart.x + lensPart.z) * width) - left, Math.ceil((lensPart.y + lensPart.w) * height) - bottom);
+    }
     renderer.setRenderTarget(sceneTarget);
     renderer.render(scene, camera);
     let picture = sceneTarget;

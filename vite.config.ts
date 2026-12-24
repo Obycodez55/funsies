@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 // @ts-expect-error as above
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { pathTo, placeAt, TITLES, type Where } from "./src/shared/places";
 import { defineConfig, loadEnv, type Plugin, type UserConfig } from "vite";
 
 declare const process: { env: Record<string, string | undefined>; cwd(): string };
@@ -55,11 +56,53 @@ const serveUnderstanding = (key: string | undefined): Plugin => ({
   },
 });
 
-/** A short mark for everything in public/, which changes whenever any of it does. */
+const SITE = "https://funsies.obycodez.com";
+const CARD_SLOT = /[ \t]*<!-- Its title and link picture.*?-->\n/;
+/** What someone sees when they are sent a link. */
+const PICTURED: Record<Where, string> = {
+  space: "Saturn and its rings, with Jupiter behind",
+  island: "A small house with a lit window on a beach at dusk, palm trees all round",
+  sea: "Glowing jellyfish and striped fish under the sea",
+  room: "Ade waving hello in his room, by the light of a lantern",
+};
+const cardFor = (place: Where): string => {
+  const picture = `${SITE}/cards${place === "space" ? "/space" : pathTo(place)}.jpg`;
+  const title = TITLES[place];
+  const properties = {
+    "og:type": "website", "og:site_name": TITLES.space, "og:title": title, "og:url": SITE + pathTo(place),
+    "og:image": picture, "og:image:type": "image/jpeg", "og:image:width": "1200", "og:image:height": "630", "og:image:alt": PICTURED[place],
+  };
+  const tags = Object.entries(properties).map(([name, value]) => `<meta property="${name}" content="${value}" />`);
+  return ["", `<title>${title}</title>`, ...tags, `<meta name="twitter:card" content="summary_large_image" />`].join("\n    ").slice(1) + "\n";
+};
+
+/**
+ * Whatever makes the preview of a link never runs our code, so every address needs a page
+ * that already says what it is. They are all the same page apart from that.
+ */
+const pagePerPlace = (): Plugin => ({
+  name: "funsies-page-per-place",
+  enforce: "post",
+  transformIndexHtml: (html, { server, originalUrl }) =>
+    server ? html.replace(CARD_SLOT, cardFor(placeAt((originalUrl ?? "/").split("?")[0]!))) : html,
+  generateBundle(_options, bundle) {
+    const page = bundle["index.html"];
+    if (page?.type !== "asset") throw new Error("There is no page to give the links.");
+    const html = String(page.source);
+    if (!CARD_SLOT.test(html)) throw new Error("index.html has nowhere to put the title.");
+    for (const place of ["island", "sea", "room"] as const) {
+      this.emitFile({ type: "asset", fileName: `${pathTo(place).slice(1)}.html`, source: html.replace(CARD_SLOT, cardFor(place)) });
+    }
+    page.source = html.replace(CARD_SLOT, cardFor("space"));
+  },
+});
+
+/** A short mark for everything in public/ the page asks for by it, which changes whenever any of it does. */
 const markFiles = async (): Promise<string> => {
   const hash = createHash("sha256");
   const entries = (await readdir("public", { recursive: true, withFileTypes: true })) as { name: string; parentPath: string; isFile(): boolean }[];
-  const paths = entries.filter((entry) => entry.isFile()).map((entry) => `${entry.parentPath}/${entry.name}`).sort();
+  // Link pictures aren't: a new one shouldn't make everybody fetch every other file again.
+  const paths = entries.filter((entry) => entry.isFile()).map((entry) => `${entry.parentPath}/${entry.name}`).filter((path) => !path.startsWith("public/cards/")).sort();
   for (const path of paths) hash.update(path).update(await readFile(path));
   return hash.digest("hex").slice(0, 10);
 };
@@ -67,7 +110,7 @@ const markFiles = async (): Promise<string> => {
 export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
   const env = loadEnv(mode, process.cwd(), "");
   return {
-    plugins: [saveMeasurements(), serveUnderstanding(env.GEMINI_API_KEY)],
+    plugins: [pagePerPlace(), saveMeasurements(), serveUnderstanding(env.GEMINI_API_KEY)],
     // Here, a key is enough. A build understands nothing unless told to, so publishing can't turn it on by accident.
     define: {
       __ADE_UNDERSTANDS__: JSON.stringify(command === "serve" ? Boolean(env.GEMINI_API_KEY) : env.ADE_UNDERSTANDS === "1"),

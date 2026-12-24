@@ -1,5 +1,6 @@
-import type { Material, Object3D, PerspectiveCamera, Scene, ShaderMaterial, WebGLRenderer, WebGLRenderTarget } from "three";
+import type { Material, Object3D, PerspectiveCamera, Scene, ShaderMaterial, Vector4, WebGLRenderer, WebGLRenderTarget } from "three";
 import type { Audio } from "../core/audio";
+import type { Where } from "./places";
 
 export type TrackerStatus =
   | "idle"
@@ -27,7 +28,7 @@ export interface HandPose {
 }
 
 /** What the keyboard can touch, on the island and in the room. */
-export type Touchable = "head" | "tummy" | "nose" | "hand" | "foot" | "ball" | "orange" | "drum" | "book" | "shadow" | "ear" | "cap" | "door" | "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board" | "goat" | "washing" | "shutters" | "danfo";
+export type Touchable = "head" | "tummy" | "nose" | "hand" | "foot" | "ball" | "orange" | "drum" | "book" | "shadow" | "ear" | "cap" | "door" | "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board" | "goat" | "washing" | "shutters" | "danfo" | "telescope";
 
 /** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
 export type Command =
@@ -105,8 +106,11 @@ export interface AppContext {
   setBloom(profile: BloomProfile | null): void;
   /** null restores the default (space) grade. */
   setGrade(profile: GradeProfile | null): void;
-  /** Lays something over the finished scene, before the glow: it gets the picture as `tScene`. null takes it off. */
-  setLens(material: ShaderMaterial | null): void;
+  /**
+   * Lays something over the finished scene, before the glow: it gets the picture as `tScene`. null takes it off.
+   * If it only shows some of the scene, `part` says which, from 0 to 1 (left, bottom, width, height), and the rest is never drawn.
+   */
+  setLens(material: ShaderMaterial | null, part?: Vector4): void;
   /**
    * Get something ready to draw ahead of time, so it doesn't hold up the frame it first
    * shows in. A graphics card gets ready afresh for each kind of target, so if it will be
@@ -133,6 +137,10 @@ export interface SceneModule {
   /** Not the moment for a tip about getting around. */
   readonly quiet?: boolean;
   readonly guide?: Guide;
+  /** Where you are, or are on your way to. */
+  readonly place?: Where;
+  /** Set off for another place, the same way you would go yourself. */
+  go?(to: Where): void;
   /** Come in from the first page. `answered` says whether the camera question has been dealt with. */
   enter?(answered: () => boolean, arrived: () => void): void;
   dispose(): void;

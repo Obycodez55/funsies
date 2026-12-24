@@ -45,7 +45,7 @@ const TWELFTH = 0.145;
 const KIND: Record<Animal, number> = { bird: 1, octopus: 2, whale: 3, saturn: 4, hers: 5 };
 
 /** What Ade does with himself: what he is given, what he hears, and what he gets up to when you leave him be. */
-export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; nepa: () => void; secret: () => Vector3 | null; gap: () => { at: Vector3; filled: boolean }; twirl: () => void }, voice: () => Playing | null) => {
+export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; more: Vector4 }, home: { feet: Feet; stool: Stool; prayer: PrayerSteps; quran: Quran; sister: Sister; sheet: Sheet; bedding: Bedding; lantern: (lit: boolean) => void; goat: () => void; honk: () => void; nepa: () => void; secret: () => Vector3 | null; gap: () => { at: Vector3; filled: boolean }; twirl: () => void; scope: () => { eye: Vector3; middle: Vector3; swing: (hard: number) => void } }, voice: () => Playing | null) => {
   const { feet, stool, prayer, quran, sister, bedding } = home;
   const later: Array<{ at: number; run: () => void }> = [];
   let time = 0;
@@ -590,7 +590,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
     if (isDeep(clock)) return goToBed();
     if (late && Math.random() < 0.7) return ade.start("sleep");
     if (!sister.here && Math.random() < 0.4) return call();
-    const could = ["read", "drum", "glass", "quran", ...(spots.narrow ? ["gaze"] : ["window"]), ...(lamp > 0.6 ? ["shadow", "shadow"] : ["ball"])].filter((one) => one !== last);
+    const could = ["read", "drum", "glass", "quran", ...(spots.narrow ? ["gaze"] : ["window", "scope"]), ...(lamp > 0.6 ? ["shadow", "shadow"] : ["ball"])].filter((one) => one !== last);
     last = could[Math.floor(Math.random() * could.length)]!;
     if (last === "read") take("book");
     else if (last === "drum") take("drum");
@@ -604,6 +604,19 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
         voice()?.say("tap", 0.5);
         after(4.5, () => ade.base.stand && ade.start("hello"));
         after(6.5, () => ade.base.stand && !feet.busy && feet.plan(stool.fetch()));
+      });
+    } else if (last === "scope") {
+      // Whatever he sees through it, he likes.
+      const { eye, middle } = home.scope();
+      const way = Math.atan2(middle.x - eye.x, middle.z - eye.z);
+      feet.plan([...stool.leave(false), { go: [eye.x - Math.sin(way) * 3.6, eye.z - Math.cos(way) * 3.6] }, { face: way }], () => {
+        glance = middle;
+        ade.start("squint", "R", 6);
+        after(2.2, () => ade.act === "squint" && voice()?.say("gasp", 0.35));
+        after(6.1, () => {
+          glance = null;
+          if (ade.base.stand && !feet.busy) feet.plan(stool.fetch());
+        });
       });
     } else if (last === "window") {
       feet.plan([...stool.leave(false), { go: spots.window }, { face: Math.PI }], () => {
@@ -640,6 +653,15 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
         if (miming) after(1, () => start(tries - 1));
       };
       start(14);
+    },
+    /** You have sent his telescope round. In the rain he sighs. */
+    scope(rain = false): void {
+      if (occupied() || talk || glance || !FREE.includes(ade.act)) return;
+      putDown();
+      glance = home.scope().middle;
+      ade.start("look", "R", 2.6);
+      if (rain) after(1, () => voice()?.say("huff", 0.4));
+      after(2.7, () => (glance = null));
     },
     /** You have brought it back. False if this isn't a good moment. */
     rejoice(): boolean {

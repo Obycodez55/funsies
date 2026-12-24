@@ -1,10 +1,11 @@
-import { Mesh, PlaneGeometry } from "three";
+import { Mesh, PlaneGeometry, Vector3 } from "three";
 import { IS_TOUCH } from "../shared/device";
 import { clamp, smooth } from "../shared/math";
 import { recall, remember } from "../shared/memory";
 import { rainNow } from "../shared/weather";
 import type { AppContext, Command, FrameState, Skill, ViewportSize } from "../shared/types";
 import { createCurtainGlass, DRAWN_AT } from "./curtain-glass";
+import type { Air } from "./eyepiece";
 import type { Gestures } from "./gestures";
 import type { createIslandWorld } from "./island";
 import { harmattan } from "../shared/dates";
@@ -57,8 +58,7 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
   let skills: Skill[] = [];
   let kept: Command[] = [];
 
-  const make = async (): Promise<void> => {
-    if (making) return;
+  const makeIt = async (): Promise<void> => {
     making = true;
     try {
       await room.init(ctx);
@@ -75,6 +75,8 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
       console.error("[room] could not be made ready:", error);
     }
   };
+  let made: Promise<void> | null = null;
+  const make = (): Promise<void> => made ??= makeIt();
   const start = (): void => {
     if (!ready) {
       askedAt = time;
@@ -103,6 +105,13 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
     get active(): boolean {
       return passage.way > 0 || passage.travelling;
     },
+    get ready(): boolean {
+      return ready;
+    },
+    /** In there, or on the way in. */
+    get bound(): boolean {
+      return passage.bound;
+    },
     get inside(): boolean {
       return inside;
     },
@@ -118,7 +127,34 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
     get guide() {
       return room.guide!;
     },
+    /** You want to put your eye to the telescope. */
+    get peering(): boolean {
+      return inside && room.peering;
+    },
+    /** What the telescope looks through: the sky as it is at this hour. */
+    get air(): Air {
+      const rain = rainNow();
+      hours.set(island.hour, rain, 0, harmattan());
+      const { uMid, uUp } = hours.uniforms;
+      // It points well above the dust along the horizon.
+      const colour = new Vector3().copy(uUp.value).addScaledVector(uMid.value, 0.25);
+      return { colour: colour.multiplyScalar(0.55 / Math.max(colour.x, colour.y, colour.z, 0.55)).addScalar(0.02 * rain), day: hours.day, rain };
+    },
+    /** Your eye is at the telescope: nothing in here is seen or heard until you take it away. */
+    away(on: boolean): void {
+      room.sleep!(on);
+      // It all went on without you.
+      if (!on) room.arrive();
+    },
     start,
+    leave,
+    /** Have the room ready without waiting for things to settle. */
+    prepare: make,
+    /** Come straight in from the first page. */
+    arrive(): void {
+      start();
+      if (passage.fades && ready) passage.jump(1);
+    },
     /** Someone is interested in the window, so have the room ready. */
     wonder(): void {
       curious = true;

@@ -1,5 +1,5 @@
 import { Vector3 } from "three";
-import { BED_AT, CHEST_AT, CORNER, DESK_AT, FLOOR, HERS, SEAT, SUWE } from "./room-set";
+import { BED_AT, CHEST_AT, CORNER, DESK_AT, FLOOR, HERS, SEAT, scopeAt, SUWE } from "./room-set";
 
 type Spot = [number, number];
 
@@ -28,7 +28,7 @@ export const spots = {
   /** Where the ball is kicked about. */
   pitch: [12, -27] as Spot,
   pitchHer: [-13, -25] as Spot,
-  window: [12.5, -46] as Spot,
+  window: [9.6, -46] as Spot,
   /** The far end of the chalk, and this end. */
   hopFrom: [SUWE.x, SUWE.z - 10.5] as Spot,
   hopTo: [SUWE.x, SUWE.z + 10.5] as Spot,
@@ -54,8 +54,11 @@ export const drawIn = (narrow: boolean): void => {
   set(spots.glassHer, [-6.5, -4.6], [x - 3.4, -4.4]);
   set(spots.pitch, [12, -27], [x + 5, -30]);
   set(spots.pitchHer, [-13, -25], [x - 7, -26]);
+  [scopeAt.x, scopeAt.z] = narrow ? [13.4, -43.5] : [16.6, -42.5];
+  [scopeWay.x, scopeWay.z] = [scopeAt.x, scopeAt.z];
 };
 
+const scopeWay = { x: scopeAt.x, z: scopeAt.z, r: 3.4 };
 /** What they walk round: the middle of each, and how wide it is to someone on foot. */
 export const inTheWay: Array<{ x: number; z: number; r: number; gone?: boolean }> = [
   { x: SEAT.x, z: SEAT.z, r: 6.3 },
@@ -64,6 +67,7 @@ export const inTheWay: Array<{ x: number; z: number; r: number; gone?: boolean }
   { x: BED_AT.x, z: BED_AT.z + 4, r: 8.5 },
   { x: BED_AT.x, z: BED_AT.z - 5, r: 8.5 },
   { x: CHEST_AT.x, z: CHEST_AT.z, r: 5.6 },
+  scopeWay,
 ];
 /** His stool, which moves. */
 export const stoolAt = inTheWay[0]!;

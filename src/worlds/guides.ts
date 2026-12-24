@@ -138,6 +138,7 @@ export const ROOM_GUIDE: Guide = {
         ["Two fingers", "Closer or further"],
         ["Tap anything, or drag it", "See what it does"],
         ["Tap Ade's ear", `${EAR}. Tap again to stop`],
+        ["Tap the telescope, then again", "Look through it, to go back to space"],
         ["Pinch all the way out", "Back outside"],
       ]
     : [
@@ -146,6 +147,7 @@ export const ROOM_GUIDE: Guide = {
         ["Scroll, or  +  −", "Closer or further"],
         ["Click anything, or drag it", "See what it does"],
         ["Click Ade's ear, or  V", `${EAR}. Again to stop`],
+        ["Click the telescope, or  E.  Then again", "Look through it, to go back to space"],
         ["Letters and numbers", "Touch things without a mouse"],
         [",  .", "Change the time of day"],
         ["0", "Back to where you began"],

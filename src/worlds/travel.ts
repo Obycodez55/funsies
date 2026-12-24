@@ -112,6 +112,14 @@ export const createTravel = (stops: Spot[], start: Spot) => {
       if (best) target = best;
     },
 
+    /** Be there already. */
+    put(stop: Spot): void {
+      target = stop;
+      at.x = stop.x;
+      at.y = stop.y;
+      velocity.x = velocity.y = 0;
+    },
+
     home(): void {
       target = start;
       zoomTarget = 1;

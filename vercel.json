@@ -1,5 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "trailingSlash": false,
+  "rewrites": [{ "source": "/:place(island|sea|ade)", "destination": "/:place.html" }],
   "headers": [
     {
       "source": "/assets/(.*)",

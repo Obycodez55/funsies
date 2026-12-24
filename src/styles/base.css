@@ -514,6 +514,7 @@ canvas {
 .entering .grab-switch,
 .entering .hud-toast,
 .entering .hint-pill,
+.entering .day-dial,
 .entering .help-panel,
 .entering .hand-cursor {
   visibility: hidden;

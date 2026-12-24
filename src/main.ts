@@ -8,6 +8,8 @@ import {
   MIN_HEAD_Z_CM,
 } from "./shared/constants";
 import { clamp } from "./shared/math";
+import { GETTING_READY, placeAt } from "./shared/places";
+import { createAddress } from "./core/address";
 import { createRendererRuntime } from "./core/renderer";
 import { HandTracker } from "./core/hand-tracker";
 import { HeadTracker } from "./core/tracker";
@@ -121,7 +123,7 @@ const mouseSim = urlParams.get("sim") === "mouse" ? createMouseSim() : null;
 
 const worldFactory: Record<AppMode, () => SceneModule> = {
   [APP_MODE.TEST_WORLD]: () => createLater(async () => (await import("./worlds/test-world")).createTestWorld()),
-  [APP_MODE.SPACE]: () => createJourney(),
+  [APP_MODE.SPACE]: () => createJourney(false, placeAt(location.pathname)),
   [APP_MODE.ROOM]: () => createLater(async () => (await import("./worlds/room")).createRoom()),
 };
 
@@ -136,7 +138,7 @@ const parseModeFromUrl = (): AppMode => {
 let activeMode: AppMode = parseModeFromUrl();
 /** ?start=1 skips the first page. */
 const withEntrance = activeMode === APP_MODE.SPACE && !mouseSim && urlParams.get("start") !== "1";
-let world = withEntrance ? createJourney(true) : worldFactory[activeMode]();
+let world = withEntrance ? createJourney(true, placeAt(location.pathname)) : worldFactory[activeMode]();
 const openWorld = (): Promise<void> => {
   const ready = world.init(ctx);
   world.resize(runtime.size);
@@ -170,7 +172,7 @@ const noticeSoftware = (): void => {
   if (runtime.software) window.setTimeout(() => overlay.setNotice(null), SOFTWARE_NOTICE_MS);
 };
 if (!withEntrance) {
-  const slowStart = window.setTimeout(() => overlay.setNotice("Getting space ready…"), 1000);
+  const slowStart = window.setTimeout(() => overlay.setNotice(GETTING_READY[placeAt(location.pathname)]), 1000);
   void firstWorldReady.then(() => {
     window.clearTimeout(slowStart);
     noticeSoftware();
@@ -259,6 +261,13 @@ const setPace = (dt: number, state: FrameState): void => {
 
 let fps = 0;
 let arriving = withEntrance;
+/** The first page is still up, so nothing has begun. */
+let reading = withEntrance;
+const address = createAddress((place) => {
+  // It is getting another place ready. Start again with the right one.
+  if (reading) location.reload();
+  else world.go?.(place);
+});
 const tabTitle = createTabTitle(() => (arriving || world.quiet ? null : world.guide?.name ?? null));
 runtime.setFrameHandler((dt) => {
   const frameState = readInput();
@@ -267,6 +276,10 @@ runtime.setFrameHandler((dt) => {
   setPace(dt, frameState);
   const done: Skill[] = world.update(dt, frameState) ?? [];
   if (lookedFor > 0.6) done.push("look");
+  if (world.place) {
+    address.follow(world.place);
+    tabTitle.follow(world.place);
+  }
   const { guide } = world;
   if (guide) {
     controls?.setGuide(guide);
@@ -325,7 +338,8 @@ if (withEntrance) {
   audio.wait();
   document.body.classList.add("unready");
   void firstWorldReady.then(() => document.body.classList.remove("unready"));
-  const entrance = createEntrance(appRoot, (choice) => {
+  const entrance = createEntrance(appRoot, GETTING_READY[placeAt(location.pathname)], (choice) => {
+    reading = false;
     audio.begin();
     if (choice === "camera") void startCamera();
     // On a slow computer space may still be getting ready, and the page says so.
@@ -342,6 +356,10 @@ if (withEntrance) {
   void startCamera();
 }
 
+// Leaving throws everything away, so a browser that kept the page for later has kept an empty one.
+window.addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) location.reload();
+});
 window.addEventListener("beforeunload", () => {
   runtime.stop();
   world.dispose();
@@ -351,6 +369,7 @@ window.addEventListener("beforeunload", () => {
   controls?.destroy();
   hints?.destroy();
   tabTitle.destroy();
+  address.dispose();
   handTracker.dispose();
   tracker.dispose();
   window.removeEventListener("keydown", handleKeySwitch);

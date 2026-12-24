@@ -3,7 +3,7 @@ import { IS_TOUCH } from "../shared/device";
 export type Choice = "camera" | "pointer";
 
 /** The first page. Nothing asks for the camera, or makes a sound, until you choose. */
-export const createEntrance = (parent: HTMLElement, onChoose: (choice: Choice) => void) => {
+export const createEntrance = (parent: HTMLElement, gettingReady: string, onChoose: (choice: Choice) => void) => {
   const root = document.createElement("main");
   root.className = "entrance";
   const title = document.createElement("h1");
@@ -40,7 +40,7 @@ export const createEntrance = (parent: HTMLElement, onChoose: (choice: Choice) =
     root.inert = true;
     slow = window.setTimeout(() => {
       root.classList.add("waiting");
-      look.textContent = "Getting space ready…";
+      look.textContent = gettingReady;
     }, 250);
     onChoose(choice);
   };
