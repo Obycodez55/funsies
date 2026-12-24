@@ -16,6 +16,7 @@ import { createWindowCamera } from "./core/camera";
 import { createPointerControl } from "./core/pointer";
 import { createTestWorld } from "./worlds/test-world";
 import { createJourney } from "./worlds/journey";
+import { createRoom } from "./worlds/room";
 import { createControls } from "./ui/controls";
 import { createHints } from "./ui/hints";
 import { createEntrance } from "./ui/entrance";
@@ -121,11 +122,13 @@ const mouseSim = urlParams.get("sim") === "mouse" ? createMouseSim() : null;
 const worldFactory: Record<AppMode, () => SceneModule> = {
   [APP_MODE.TEST_WORLD]: createTestWorld,
   [APP_MODE.SPACE]: () => createJourney(),
+  [APP_MODE.ROOM]: createRoom,
 };
 
 const parseModeFromUrl = (): AppMode => {
   const world = urlParams.get("world");
   if (world === APP_MODE.SPACE) return APP_MODE.SPACE;
+  if (world === APP_MODE.ROOM) return APP_MODE.ROOM;
   if (world === APP_MODE.TEST_WORLD) return APP_MODE.TEST_WORLD;
   return DEFAULT_MODE;
 };

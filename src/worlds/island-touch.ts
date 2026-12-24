@@ -1,10 +1,10 @@
-import { Matrix4, Vector3, type Object3D, type PerspectiveCamera } from "three";
+import { Box3, Matrix4, Ray as Line, Vector3, type Object3D, type PerspectiveCamera } from "three";
 import { IS_TOUCH } from "../shared/device";
 import { clamp } from "../shared/math";
 import type { Touchable } from "../shared/types";
 import { SEA_Y, type Rig } from "./fall-path";
 import { HALF_LONG } from "./island-canoe";
-import { land, WINDOW_SIZE } from "./island-land";
+import { HOUSE_PLACE, HOUSE_SIZE, land, WINDOW_SIZE } from "./island-land";
 
 /**
  * What lies under your hand. The window and the water are also the next two
@@ -137,8 +137,22 @@ export const createPicker = (rig: Rig, pane: () => Object3D | null, canoe: Objec
     return { hit: hit ?? { thing: "water", at: sea, which: 0 }, place: "sea", at: sea };
   };
 
+  /** Its walls and roof, near enough. */
+  const house = new Box3(new Vector3(-HOUSE_SIZE.width / 2, -0.3, -HOUSE_SIZE.depth / 2), new Vector3(HOUSE_SIZE.width / 2, HOUSE_SIZE.height + 0.7, HOUSE_SIZE.depth / 2));
+  const line = new Line();
+  const unplace = HOUSE_PLACE.clone().invert();
+
   return {
     look,
+    /** What you would come closer to: whatever is really there, the house and its window included. */
+    towards(x: number, y: number, camera: PerspectiveCamera): Vector3 | null {
+      const { hit, at } = look(x, y, camera);
+      if ((hit as Hit | null)?.thing === "window") return (hit as Hit | null)!.at;
+      line.origin.copy(rig.eye);
+      line.direction.copy(toward);
+      const met = line.applyMatrix4(unplace).intersectBox(house, new Vector3())?.applyMatrix4(HOUSE_PLACE) ?? null;
+      return met && (!at || met.distanceTo(rig.eye) < at.distanceTo(rig.eye)) ? met : at;
+    },
     /** Which way a point on the screen lies, from where you are. */
     way(x: number, y: number, camera: PerspectiveCamera): Vector3 {
       aim(x, y, camera);

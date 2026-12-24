@@ -1,6 +1,7 @@
 export const APP_MODE = {
   TEST_WORLD: "test-world",
   SPACE: "space",
+  ROOM: "room",
 } as const;
 
 export type AppMode = (typeof APP_MODE)[keyof typeof APP_MODE];

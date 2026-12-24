@@ -1,5 +1,6 @@
 import { IS_TOUCH } from "../shared/device";
 import { smooth } from "../shared/math";
+import { bring, RAIN } from "./fetched";
 import type { Recordings } from "./island-recordings";
 
 export interface IslandMix {
@@ -21,6 +22,8 @@ export interface IslandMix {
   fireAt: number;
   falls: number;
   fallsAt: number;
+  /** How hard it is raining, 0 to 1. */
+  rain: number;
 }
 
 const between = (hour: number, from: number, full: number, fade: number, gone: number): number =>
@@ -189,6 +192,42 @@ export const createIslandEngine = (context: BaseAudioContext, recordings?: Recor
   /** What the recordings replace. Stopped once nobody can hear it, to save the work. */
   const standIns = [deep, pour, spatter, ...shores.flatMap(({ wash, fizz }) => [wash, fizz])];
 
+  /** Rain on leaves and open water: softer than on the tin, and all around. */
+  const wet = context.createGain();
+  wet.gain.value = 0;
+  const leaves = context.createBiquadFilter();
+  leaves.type = "lowpass";
+  leaves.frequency.value = 5200;
+  const thin = context.createBiquadFilter();
+  thin.type = "highpass";
+  thin.frequency.value = 420;
+  wet.connect(thin).connect(leaves).connect(hood);
+  let shower: AudioBufferSourceNode | null = null;
+  let fetching = false;
+  const bringRain = async (): Promise<void> => {
+    fetching = true;
+    try {
+      const recorded = await context.decodeAudioData((await bring(RAIN.path)).slice(0));
+      if (gone) return;
+      shower = context.createBufferSource();
+      shower.buffer = recorded;
+      shower.loop = true;
+      shower.loopStart = RAIN.lead;
+      shower.loopEnd = RAIN.lead + RAIN.seconds;
+      shower.playbackRate.value = 0.94;
+      shower.connect(wet);
+      shower.start(0, RAIN.lead + Math.random() * RAIN.seconds);
+    } catch {
+      // It falls without a sound.
+    }
+    fetching = false;
+  };
+  const endRain = (): void => {
+    shower?.stop();
+    shower?.disconnect();
+    shower = null;
+  };
+
   let time = Math.random() * 100;
   let dripIn = 0;
   let crackIn = 0;
@@ -225,13 +264,21 @@ export const createIslandEngine = (context: BaseAudioContext, recordings?: Recor
   };
 
   return {
-    update(dt: number, { near, hour, lean, side, gust, stir, stirAt, fire, fireAt, falls, fallsAt }: IslandMix): void {
+    update(dt: number, { near, hour, lean, side, gust, stir, stirAt, fire, fireAt, falls, fallsAt, rain }: IslandMix): void {
       time += dt;
       const now = context.currentTime;
       const to = (param: AudioParam, value: number, tau = 0.25): void => {
         param.setTargetAtTime(value, now, tau);
       };
       const sings = chorus(hour);
+      // Everything that sings sits it out.
+      const quiet = 1 - 0.85 * rain;
+      sings.birds *= quiet;
+      sings.cicadas *= quiet;
+      sings.crickets *= quiet;
+      if (rain > 0 && !shower && !fetching) void bringRain();
+      if (rain === 0 && shower) endRain();
+      to(wet.gain, rain * rain * 0.085, 0.4);
       const open = 0.62 + 0.38 * lean;
       if (!asked && recordings) void bringIn();
       if (real && taken < 1) {
@@ -442,6 +489,7 @@ export const createIslandEngine = (context: BaseAudioContext, recordings?: Recor
     dispose(): void {
       gone = true;
       for (const source of sources) source.stop();
+      endRain();
       limiter.disconnect();
     },
   };

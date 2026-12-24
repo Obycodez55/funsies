@@ -1,0 +1,52 @@
+import { BufferAttribute, BufferGeometry, type TypedArray } from "three";
+import { type AdeParts, buildAde, buildSister, createBones, type SisterParts } from "./ade-body";
+
+export interface Bodies {
+  ade: AdeParts;
+  sister: SisterParts;
+}
+export interface Packed {
+  attributes: { name: string; array: TypedArray; itemSize: number; normalized: boolean }[];
+  index: TypedArray | null;
+}
+type PackedParts<T> = { [K in keyof T]: T[K] extends BufferGeometry[] ? Packed[] : Packed };
+export interface PackedBodies {
+  ade: PackedParts<AdeParts>;
+  sister: PackedParts<SisterParts>;
+}
+
+const unpack = ({ attributes, index }: Packed): BufferGeometry => {
+  const geometry = new BufferGeometry();
+  for (const { name, array, itemSize, normalized } of attributes) geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
+  if (index) geometry.setIndex(new BufferAttribute(index, 1));
+  return geometry;
+};
+
+const elsewhere = (coarse: number): Promise<Bodies> => new Promise((resolve, reject) => {
+  const worker = new Worker(new URL("./bodies-worker.ts", import.meta.url), { type: "module" });
+  worker.onerror = (event) => {
+    worker.terminate();
+    reject(new Error(event.message || "the worker would not start"));
+  };
+  worker.onmessage = ({ data: { ade, sister } }: MessageEvent<PackedBodies>) => {
+    worker.terminate();
+    resolve({
+      ade: {
+        head: unpack(ade.head), hair: unpack(ade.hair), cap: unpack(ade.cap), teeth: unpack(ade.teeth), tongue: unpack(ade.tongue), brow: unpack(ade.brow),
+        trousers: unpack(ade.trousers), skin: ade.skin.map(unpack), shirt: ade.shirt.map(unpack),
+      },
+      sister: { gown: unpack(sister.gown), veil: unpack(sister.veil), sleeves: sister.sleeves.map(unpack) },
+    });
+  };
+  worker.postMessage({ coarse });
+});
+
+/** Both children, shaped in the background where the browser allows it. `coarse` is 1 for the finest. */
+export const shapeBodies = async (coarse: number, breathe: () => Promise<void>): Promise<Bodies> => {
+  try {
+    return await elsewhere(coarse);
+  } catch (error) {
+    console.warn("[room] shaping them here instead:", error);
+    return { ade: await buildAde(createBones(), coarse, breathe), sister: await buildSister(createBones(), coarse * 1.1, breathe) };
+  }
+};

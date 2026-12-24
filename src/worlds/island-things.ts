@@ -428,12 +428,12 @@ export const createFire = (uniforms: Uniforms, spray: Spray) => {
       } else for (let i = 0; i < 12; i++) spray.throw({ x: FIRE_AT.x, y: FIRE_AT.y + 0.4, z: FIRE_AT.z, vx: (Math.random() - 0.5) * 1.6, vy: 0.8 + 1.8 * Math.random(), vz: (Math.random() - 0.5) * 1.6, life: 1.8, size: 0.5 + 0.4 * Math.random(), weight: 0 });
       return lit;
     },
-    update(dt: number, time: number, hour: number): void {
+    update(dt: number, time: number, hour: number, calm = 1): void {
       // Whoever lives here lights it when the sun gets low.
       burning = lit ?? (hour > 17.4 || hour < 5.2);
       flare *= Math.exp(-dt / 0.5);
       const flicker = 0.86 + 0.08 * Math.sin(time * 11.3) + 0.06 * Math.sin(time * 17.9 + 1);
-      blaze.value += ((burning ? flicker + flare * 0.7 : 0) - blaze.value) * (1 - Math.exp(-dt / (burning ? 0.09 : 0.35)));
+      blaze.value += ((burning ? (flicker + flare * 0.7) * calm : 0) - blaze.value) * (1 - Math.exp(-dt / (burning ? 0.09 : 0.35)));
       spark -= dt;
       if (burning && spark < 0 && dt > 0) {
         spark = 0.25 + 0.9 * Math.random();

@@ -105,6 +105,9 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
     get active(): boolean {
       return passage.way > 0 || passage.travelling;
     },
+    get ready(): boolean {
+      return ready;
+    },
     get below(): boolean {
       return below;
     },

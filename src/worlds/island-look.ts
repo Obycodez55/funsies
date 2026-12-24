@@ -18,7 +18,7 @@ const SEA = SEA_Y.toFixed(3);
 const HOUR = /* glsl */ `
   uniform vec3 uTop, uMid, uBand, uFire, uCloud, uShade, uKey, uUp, uDown, uRim, uDeep, uShallow;
   uniform vec3 uKeyDir, uOrbDir, uSunFlat, uOrb;
-  uniform float uStar, uLamp, uMoon;`;
+  uniform float uStar, uLamp, uMoon, uRain, uBow;`;
 
 /** Lagos lies along the horizon to the right. */
 const CITY_TURN = 0.25;
@@ -66,6 +66,7 @@ const CLOUDS = /* glsl */ `
     // It glows through the air around it, most when it is low.
     color += (uFire * vec3(0.60, 0.62, 1.0) * exp(-off * 13.0) + uKey * vec3(0.9, 0.62, 0.30) * 0.55 * exp(-off * 70.0)) * (1.0 - uMoon) * smoothstep(-0.03, 0.02, uOrbDir.y);
     float disc = 1.0 - smoothstep(size - mix(0.0022, 0.0007, uMoon), size + mix(0.0012, 0.0005, uMoon), off);
+    disc *= 1.0 - uRain;
     if (disc > 0.0) {
       // Dimmer and redder towards its rim, and lower down where the air is thicker.
       float rim = sqrt(max(1.0 - off * off / (size * size), 0.0));
@@ -73,7 +74,8 @@ const CLOUDS = /* glsl */ `
       if (uMoon > 0.5) face *= (0.30 + 0.62 * smoothstep(0.34, 0.58, fbm((d - uOrbDir) * 105.0 + 3.0))) * (0.72 + 0.28 * rim);
       color = mix(color, face, disc * smoothstep(-0.002, 0.006, h));
     }
-    if (h > 0.002) {
+    // Rain hides all of this once it has set in.
+    if (h > 0.002 && uRain < 0.97) {
       // High, thin cloud drawn out by the wind.
       vec2 p = d.xz / (h + 0.045);
       vec3 q = vec3(p * vec2(0.50, 0.85), uTime * 0.010);
@@ -104,6 +106,24 @@ const CLOUDS = /* glsl */ `
           color = mix(color, mix(tone, air(d), exp(-h * 26.0) * 0.8), body * 0.92);
         }
       }
+    }
+    if (uRain > 0.001) {
+      // One low ceiling over everything, torn underneath, with the rain hanging from it in sheets.
+      float up = max(h, 0.0), turn = atan(d.x, -d.z);
+      vec2 p = d.xz / (up + 0.13);
+      float n = fbm(vec3(p * 0.62 + uTime * vec2(0.022, 0.008), uTime * 0.012));
+      vec3 lid = mix(uShade * 0.9, mix(uCloud, uMid, 0.45), smoothstep(0.25, 0.72, n));
+      vec3 low = mix(lid, air(d), 0.85 * exp(-up * 11.0));
+      float sheet = noise3(vec3(turn * 7.0 + up * 3.0 + uTime * 0.03, up * 1.5, uTime * 0.05));
+      low *= 1.0 - 0.34 * smoothstep(0.42, 0.72, sheet) * exp(-up * 5.0) * smoothstep(0.0, 0.03, up);
+      color = mix(color, low, smoothstep(0.0, 0.97, uRain));
+    }
+    if (uBow > 0.001 && h > 0.0) {
+      // Red outside, violet inside, and the sky a little lighter within.
+      float k = (acos(clamp(-dot(d, uOrbDir), -1.0, 1.0)) - 0.672) / 0.075;
+      float stripe = smoothstep(0.0, 0.25, k) * smoothstep(1.0, 0.78, k);
+      vec3 hue = clamp(vec3(smoothstep(0.40, 0.80, k), 1.0 - abs(k - 0.50) * 2.9, smoothstep(0.52, 0.12, k)) + vec3(0.30, 0.0, 0.0) * smoothstep(0.22, 0.02, k), 0.0, 1.0);
+      color += uBow * (hue * stripe * 0.20 + 0.022 * smoothstep(0.6, -0.4, k)) * smoothstep(0.0, 0.05, h) * (0.35 + 0.65 * smoothstep(0.9, 0.2, h));
     }
     return color;
   }`;
@@ -173,7 +193,7 @@ const LIT = /* glsl */ `
     // Distance: things go the colour of the air in front of them. Counted from
     // the glass, or a narrow screen, seen from further back, would fog over.
     float beyond = max(away - uGlass, 0.0);
-    float mist = (1.0 - exp(-max(beyond - 10.0, 0.0) * 0.0027)) * pow(1.0 - max(look.y, 0.0), 9.0);
+    float mist = (1.0 - exp(-max(beyond - 10.0, 0.0) * 0.0027 * (1.0 + 3.0 * uRain))) * pow(1.0 - max(look.y, 0.0), 9.0);
     // Near things stand in the cool air higher up, not in the fire along the
     // horizon, which would turn every green to mud. Only far ones melt into that.
     float lifted = mix(0.24, 0.02, smoothstep(70.0, 230.0, beyond));
@@ -273,7 +293,7 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
   fragmentShader: /* glsl */ `
     uniform vec3 uEye;
     uniform vec2 uScreen;
-    uniform float uTime, uGlow, uStirred, uBlaze, uLantern, uLure;
+    uniform float uTime, uGlow, uStirred, uBlaze, uLantern, uLure, uGlass;
     uniform vec4 uBells[4];
     uniform vec3 uBellsAt;
     uniform vec4 uPoolAt;
@@ -327,7 +347,17 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
       vec2 slope = texture2D(uWaves, q).xy * 2.0 - 1.0;
       return mat2(c, s, -s, c) * slope;
     }
-
+    /** Rings where drops land: one after another in each square of water, never two in the same spot running. */
+    vec3 pocks(vec2 p, float k) {
+      vec2 q = p * 0.85 + k * vec2(3.7, 8.1), cell = floor(q);
+      float own = fract(sin(dot(cell, vec2(12.99, 78.23)) + k) * 43758.5);
+      float beat = uTime * (1.0 + 0.5 * own) + own * 9.0, t = fract(beat), turn = floor(beat);
+      vec2 spot = vec2(fract(own * 91.7 + turn * 0.618), fract(own * 47.3 + turn * 0.755));
+      vec2 off = fract(q) - 0.28 - 0.44 * spot;
+      float r = length(off), edge = r - t * 0.27;
+      float ring = sin(edge * 50.0) * smoothstep(0.095, 0.0, abs(edge)) * (1.0 - t) * step(own, 0.25 + uRain);
+      return vec3(off / max(r, 0.01) * ring, smoothstep(0.045, 0.0, r) * smoothstep(0.16, 0.0, t));
+    }
     void main() {
       vec3 dir = normalize(vRay);
       // Worked out for every pixel, sky as well, so the textures know how far apart neighbours are.
@@ -348,6 +378,16 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
         float depth = max(-ground, 0.0);
         // The sea lies calmer over the shallows.
         slope *= 0.34 + 0.66 * smoothstep(0.0, 2.2, depth);
+        float spat = 0.0;
+        if (uRain > 0.001) {
+          slope *= 1.0 + 0.55 * uRain;
+          float close = uRain * smoothstep(75.0, 20.0, far - uGlass);
+          if (close > 0.0) {
+            vec3 drops = pocks(p.xz, 0.0) + pocks(p.zx, 1.0) + pocks(p.xz * 1.6, 2.0) * 0.7;
+            slope += drops.xy * 0.34 * close;
+            spat = drops.z * close;
+          }
+        }
         // Ripples you made, and the light they woke.
         vec3 stir = vec3(0.0);
         vec2 ripple = vec2(0.0);
@@ -407,6 +447,7 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
         float bank = dot(ripple, normalize(uKeyDir.xz + vec2(1e-4)) * 0.6 + normalize(dir.xz) * 0.8);
         color += (1.0 - dark) * (max(bank, 0.0) * (uUp * 0.55 + uKey * high * sun * 0.30) - color * min(max(-bank, 0.0) * 1.5, 0.45));
 
+        color += spat * (uUp * 0.55 + uMid * 0.25 + 0.01);
         // Small waves run up the beach and slide back.
         float wander = noise3(vec3(p.xz * 0.55, uTime * 0.13));
         float lap = 0.10 + 0.085 * sin(uTime * 0.75 + wander * 9.0);
@@ -435,7 +476,7 @@ export const createHorizon = (uniforms: Uniforms): ShaderMaterial => new ShaderM
 
         vec3 haze = air(normalize(vec3(dir.x, 0.012, dir.z)));
         // Haze gathers towards the horizon; straight down the sea keeps its own colour.
-        float murk = 1.0 - exp(-far * 0.00055);
+        float murk = 1.0 - exp(-far * (0.00055 + 0.0040 * uRain));
         color = mix(color, uDeep + 0.10 * uMid, murk * 0.6);
         color = mix(color, haze, murk * pow(1.0 + dir.y, 7.0));
       }
@@ -661,7 +702,10 @@ export const createSurface = (uniforms: Uniforms, place: Matrix4): ShaderMateria
       }
       base *= 1.0 - 0.5 * wet;
       bool leafy = kind == ${KIND.leaf};
+      // Rained on, things are darker, and what faces up shines.
+      base *= 1.0 - (leafy ? 0.10 : 0.26) * uRain * (1.0 - wet);
       float polish = kind == ${KIND.tin} ? 0.55 : leafy ? 0.05 : 0.05 + (kind == ${KIND.stone} ? 0.26 : 0.6) * wet;
+      polish += leafy || kind == ${KIND.tin} ? 0.0 : 0.20 * uRain * max(flat_.y, 0.0) * (1.0 - wet);
       gl_FragColor = vec4(lit(base, normal, flat_, look, away, open, wet, polish, leafy), 1.0);
     }`,
 });

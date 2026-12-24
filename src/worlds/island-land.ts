@@ -18,6 +18,7 @@ export const HOUSE_TURN = 0.22;
 export const HOUSE_FRONT = new Vector3(Math.sin(HOUSE_TURN), 0, Math.cos(HOUSE_TURN));
 const HOUSE = { width: 5.4, height: 2.9, depth: 4, window: { x: -1.05, y: 1.6, width: 1, height: 1.15 } };
 export const WINDOW_SIZE = HOUSE.window;
+export const HOUSE_SIZE = HOUSE;
 /** The middle of its floor. */
 export const HOUSE_AT = LIGHT_AT.clone().sub(
   new Vector3(HOUSE.window.x, HOUSE.window.y, HOUSE.depth / 2 - 0.12).applyAxisAngle(new Vector3(0, 1, 0), HOUSE_TURN),

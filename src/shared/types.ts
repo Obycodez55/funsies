@@ -26,8 +26,8 @@ export interface HandPose {
   seen: boolean;
 }
 
-/** What the keyboard can touch on the island. */
-export type Touchable = "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board";
+/** What the keyboard can touch, on the island and in the room. */
+export type Touchable = "head" | "tummy" | "nose" | "hand" | "foot" | "ball" | "orange" | "drum" | "book" | "shadow" | "ear" | "cap" | "door" | "water" | "canoe" | "window" | "birds" | "palm" | "crab" | "fire" | "lantern" | "dolphin" | "star" | "falls" | "basket" | "board";
 
 /** One-off requests from the mouse, fingers or keyboard. Positions run from -1 to 1. */
 export type Command =
@@ -60,7 +60,7 @@ export interface FrameState {
   commands?: Command[];
 }
 
-export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave" | "day" | "touch" | "around" | "dive" | "meet" | "still";
+export type Skill = "look" | "travel" | "visit" | "spin" | "zoom" | "hop" | "feed" | "leave" | "day" | "touch" | "around" | "dive" | "meet" | "still" | "inside" | "sky";
 
 /** A place's own tips and list of controls. */
 export interface Guide {

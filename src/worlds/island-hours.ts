@@ -12,8 +12,6 @@ export const SUNRISE = 6.2;
 export const SUNSET = 18.45;
 /** You arrive with the sun low over the water. */
 export const ARRIVE_AT = 18.08;
-/** Left alone, it sinks this far and no further: it only gets dark if you ask. */
-export const LINGER_AT = 18.42;
 /** The hour the clouds above are painted for, so the way down and up always joins. */
 export const CLOUD_HOUR = 18.9;
 
@@ -111,13 +109,43 @@ export const createHours = () => {
   const orb = { value: new Vector3() };
   /** 1 while it is the moon. */
   const moon = { value: 0 };
+  /** How hard it is raining, and how much of a rainbow it left. */
+  const wet = { value: 0 };
+  const bow = { value: 0 };
   let day = 0;
+  /** Under a low grey sky: every colour nearer to grey, and the sun hardly there. */
+  const cloudOver = (rain: number): void => {
+    wet.value = rain;
+    if (rain <= 0) return;
+    const grey = (name: (typeof COLOURS)[number], from: (typeof COLOURS)[number], bright: number, most: number): void => {
+      const { x, y, z } = colour[from].value;
+      const level = (0.3 * x + 0.5 * y + 0.2 * z) * bright;
+      colour[name].value.lerp(cool.set(0.88, 0.99, 1.13).multiplyScalar(level), rain * most);
+    };
+    grey("top", "mid", 0.78, 0.9);
+    grey("band", "mid", 1.08, 0.9);
+    grey("mid", "mid", 0.95, 0.88);
+    grey("cloud", "cloud", 0.42, 0.9);
+    grey("shade", "shade", 0.55, 0.85);
+    grey("up", "up", 0.92, 0.6);
+    grey("down", "down", 0.85, 0.5);
+    grey("deep", "deep", 0.75, 0.6);
+    grey("shallow", "shallow", 0.7, 0.55);
+    colour.fire.value.multiplyScalar(1 - 0.94 * rain);
+    colour.rim.value.multiplyScalar(1 - 0.85 * rain);
+    colour.key.value.multiplyScalar(1 - lerp(0.88, 0.6, moon.value) * rain);
+    orb.value.multiplyScalar(1 - 0.98 * rain);
+    star.value *= 1 - rain;
+    // Dim enough for a lit window to look warm.
+    lamp.value = lerp(lamp.value, Math.max(lamp.value, 0.42), rain);
+  };
+  const cool = new Vector3();
 
   return {
     uniforms: {
       uTop: colour.top, uMid: colour.mid, uBand: colour.band, uFire: colour.fire, uCloud: colour.cloud, uShade: colour.shade,
       uKey: colour.key, uUp: colour.up, uDown: colour.down, uRim: colour.rim, uDeep: colour.deep, uShallow: colour.shallow,
-      uStar: star, uLamp: lamp, uKeyDir: keyDir, uOrbDir: orbDir, uSunFlat: sunFlat, uOrb: orb, uMoon: moon,
+      uStar: star, uLamp: lamp, uKeyDir: keyDir, uOrbDir: orbDir, uSunFlat: sunFlat, uOrb: orb, uMoon: moon, uRain: wet, uBow: bow,
     },
     keyDir: keyDir.value,
     star,
@@ -125,7 +153,7 @@ export const createHours = () => {
     get day(): number {
       return day;
     },
-    set(time: number): void {
+    set(time: number, rain = 0, rainbow = 0): void {
       const hour = ((time % 24) + 24) % 24;
       let i = 0;
       while (hour > DAY[i + 1]![0]) i++;
@@ -166,6 +194,8 @@ export const createHours = () => {
       // All the way round behind you overnight, while there is nothing to see of it.
       const late = hour > SUNSET ? hour - SUNSET : hour < SUNRISE ? hour + 24 - SUNSET : 0;
       heading(late > 0 ? lerp(SUNSET_TURN, RISE_TURN, smooth(3, 9, late)) : turn, 0, sunFlat.value);
+      bow.value = rainbow * day * (1 - rain);
+      cloudOver(rain);
     },
   };
 };

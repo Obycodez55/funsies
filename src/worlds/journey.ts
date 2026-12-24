@@ -14,6 +14,7 @@ import { createIslandWorld, type Grip } from "./island";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
 import { createSpaceWorld } from "./space";
+import { createWayIn, type WayIn } from "./way-in";
 import { physicalScreenCm } from "../core/camera";
 
 /** Try others with ?fall=<seconds>. */
@@ -67,6 +68,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let island: ReturnType<typeof createIslandWorld> | null = null;
   /** The way on from the island, into the sea. */
   let dive: Dive | null = null;
+  /** And the other one, through the lit window. */
+  let wayIn: WayIn | null = null;
   const passage = createPassage(FALL_SECONDS, COVERED_AT);
   const gestures = createGestures();
   const pull = createPush(PULL_NEEDED);
@@ -127,9 +130,18 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     island = next;
     dive = createDive(ctx, next, pointers);
     dive.resize(size);
+    wayIn = createWayIn(ctx, next);
+    wayIn.resize(size);
     ready = true;
   };
 
+  /** The first knock brings someone to the window. Knock again and you are let in. */
+  const knockedAgain = (): boolean => {
+    wayIn?.wonder();
+    if (!island?.answering) return false;
+    wayIn?.start();
+    return wayIn?.active ?? false;
+  };
   const holdingNow = ({ holding, hand }: Gestures): boolean => holding && hand !== null;
   let carried = false;
   let scrolledAt = -Infinity;
@@ -144,6 +156,16 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       pull.reset();
       return dive.steer(dt, state, meant);
     }
+    if (wayIn?.active) {
+      if (grip) island?.release(false);
+      grip = null;
+      wasHolding = holdingNow(meant);
+      pull.reset();
+      // Inside, the room shows your hands itself.
+      pointers.show([], 0, false);
+      if (!wayIn.inside && ctx) ctx.renderer.domElement.style.cursor = "";
+      return wayIn.steer(dt, state, meant);
+    }
     const { zoom, middle, hand, holding, hands: seen, active } = meant;
     const travelling = passage.way > 0 && passage.way < 1;
     let out = false;
@@ -153,6 +175,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       pressedAt = clock.value;
       const { thing = null } = island?.over(hand.x, hand.y) ?? {};
       lured = island?.lureAt(hand.x, hand.y) ?? null;
+      if (thing === "window" && knockedAgain()) return;
       grip = island?.press(hand.x, hand.y) ?? null;
       touched ||= thing !== null;
     } else if (!grips && grip) {
@@ -194,7 +217,10 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     for (const command of commands) {
       if (command.type === "back") out = true;
       else if (command.type === "enter" && travelling) passage.go(1);
-      else if (command.type === "enter" && settled) dive?.start(null);
+      else if (command.type === "enter" && settled) {
+        if (island?.facingWindow) return wayIn?.start();
+        dive?.start(null);
+      }
       else if (command.type === "hop" && settled) {
         const step = command.again ? KEY_AGAIN : KEY_TURN;
         island?.swing(command.x * step, command.y * step * 0.6);
@@ -208,6 +234,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         turnedDay = true;
       } else if (command.type === "home" && settled) island?.home();
       else if (command.type === "touch" && settled) {
+        if (command.thing === "window" && knockedAgain()) return;
         island?.touch(command.thing);
         touched = true;
       } else if (command.type === "visit" && settled) {
@@ -215,11 +242,11 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         if (clock.value - pressedAt < CLICK_SECONDS || !island) continue;
         touched ||= island.over(command.x, command.y).thing !== null;
         const to = island.lureAt(command.x, command.y);
+        if (island.over(command.x, command.y).thing === "window" && knockedAgain()) return;
         island.press(command.x, command.y);
         island.release(true);
         if (to) dive?.start(to);
       }
-      // The next way in starts here too: zooming on once you are as close as you can come, while `over.thing` is the window.
       else if (command.type === "zoom") {
         const by = -Math.log(command.by);
         // The scroll that brought you down ends when you arrive. Pause, and the next one brings you closer.
@@ -229,13 +256,17 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
         else if (carried) continue;
         else if (settled && island && !sideways) {
           const at = command.at ?? { x: 0, y: -0.3 };
-          if (by < 0 && island.zoom >= CLOSE_ENOUGH && island.waterAt(at.x, at.y)) dive?.press(-by, at);
+          const atWindow = by < 0 && island.over(at.x, at.y).thing === "window";
+          if (atWindow) wayIn?.wonder();
+          if (atWindow && island.zoom >= CLOSE_ENOUGH) wayIn?.press(-by);
+          else if (by < 0 && island.zoom >= CLOSE_ENOUGH && island.waterAt(at.x, at.y)) dive?.press(-by, at);
           else if (by < 0 || island.zoom > 1.001) {
             island.comeCloser(island.zoom * command.by, by < 0 ? command.at : undefined);
             zoomed = true;
             // One long scroll out stops here. The next one can take you home.
             if (by > 0) pull.nudge(0);
             // Nor does one long scroll in take you under.
+            else if (atWindow) wayIn?.press(0);
             else dive?.press(0, at);
           } else pull.nudge(by);
         }
@@ -256,7 +287,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
           wentRound = true;
         }
         const past = Math.log(close / CLOSE_ENOUGH) - (spread.zoom < CLOSE_ENOUGH * 0.95 ? REST_BEFORE_DIVING : 0);
-        if (past > 0 && island.waterAt(middle.x, middle.y)) dive?.press(past, middle, true);
+        if (past > 0 && island.over(middle.x, middle.y).thing === "window") wayIn?.press(past, true);
+        else if (past > 0 && island.waterAt(middle.x, middle.y)) dive?.press(past, middle, true);
         const beyond = -Math.log(close) - (spread.zoom > 1.05 ? REST_BEFORE_LEAVING : 0);
         if (beyond > 0) pull.hold(beyond);
       }
@@ -309,6 +341,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
   let fadeIn = 0;
   let divedWith: Skill[] = [];
   let wasUnder = false;
+  let wasIn = false;
 
   const swap = (toBelow: boolean): void => {
     below = toBelow;
@@ -336,20 +369,20 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
     },
 
     get guide() {
-      return dive?.below ? SEA_GUIDE : below ? ISLAND_GUIDE : SPACE_GUIDE;
+      return wayIn?.inside ? wayIn.guide : dive?.below ? SEA_GUIDE : below ? ISLAND_GUIDE : SPACE_GUIDE;
     },
 
     get moving() {
-      return passage.travelling || arrival?.going === true || (below && (dive?.below ? dive.moving : island?.moving === true || dive?.moving === true));
+      return passage.travelling || arrival?.going === true || (below && (wayIn?.active ? wayIn.moving : dive?.below ? dive.moving : island?.moving === true || dive?.moving === true));
     },
     get offers() {
       if (passage.travelling) return null;
-      if (below) return !dive?.active && island?.luring ? "dive" : null;
+      if (below) return !dive?.active && !wayIn?.active && island?.luring ? "dive" : null;
       return space.offers ?? null;
     },
 
     get quiet() {
-      return passage.travelling || dive?.travelling === true || arrival !== null;
+      return passage.travelling || dive?.travelling === true || wayIn?.travelling === true || (wayIn?.inside === true && wayIn.quiet) || arrival !== null;
     },
 
     update(dt, state): Skill[] | void {
@@ -392,11 +425,18 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       const lifted = seen === 1 ? 1 - 0.05 * strain : seen;
       if (below) {
         island!.arrive(lifted, shake);
-        const learned = dive?.update(dt, way === 1 && !passage.travelling && !dive.active) ?? [];
+        const learned = dive?.update(dt, way === 1 && !passage.travelling && !dive.active && !wayIn?.active) ?? [];
+        learned.push(...(wayIn?.update(dt, way === 1 && !passage.travelling && !wayIn.active && !dive?.active, dive?.ready ?? true) ?? []));
         island!.update(dt, watching);
         dive?.draw(dt);
+        wayIn?.draw(dt, state);
+        if (wayIn?.inside && !wasIn) divedWith.push("inside");
+        wasIn = wayIn?.inside === true;
         divedWith.push(...learned);
-        if (dive?.below && !wasUnder) divedWith.push("dive");
+        if (dive?.below && !wasUnder) {
+          divedWith.push("dive");
+          wayIn?.sawSea();
+        }
         wasUnder = dive?.below === true;
       } else {
         space.depart(seen);
@@ -425,6 +465,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       divedWith = [];
       if (turnedDay) done.push("day");
       if (touched) done.push("touch");
+      if (island?.wished()) done.push("sky");
       if (wentRound) done.push("around");
       if (zoomed) done.push("zoom");
       left = turnedDay = touched = wentRound = zoomed = false;
@@ -433,6 +474,8 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       // Home again: let the island go, and make a fresh one once things are calm.
       dive?.dispose();
       dive = null;
+      wayIn?.dispose();
+      wayIn = null;
       island?.dispose();
       island = null;
       ready = false;
@@ -447,6 +490,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       space.resize(to);
       island?.resize(to);
       dive?.resize(to);
+      wayIn?.resize(to);
     },
 
     dispose() {
@@ -457,6 +501,7 @@ export const createJourney = (fromFirstPage = false): SceneModule => {
       passage.dispose();
       space.dispose();
       dive?.dispose();
+      wayIn?.dispose();
       island?.dispose();
       clouds?.dispose();
       wind?.dispose();

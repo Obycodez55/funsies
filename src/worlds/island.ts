@@ -1,5 +1,5 @@
 import {
-  Color, DepthTexture, Group, HalfFloatType, type InstancedMesh, LessEqualCompare, LinearFilter, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera,
+  Color, Euler, Quaternion, DepthTexture, Group, HalfFloatType, type InstancedMesh, LessEqualCompare, LinearFilter, Matrix4, Mesh, OrthographicCamera, PerspectiveCamera,
   PlaneGeometry, Points, Vector2, Vector3, WebGLRenderTarget, type BufferGeometry, type Material, type Object3D, type Texture,
 } from "three";
 import { drawn } from "../shared/drawn";
@@ -13,13 +13,16 @@ import { createIslandEngine } from "../core/island-sound";
 import type { Voice } from "../core/audio";
 import type { AppContext, SceneModule, Touchable } from "../shared/types";
 import { createDayDial } from "../ui/day-dial";
-import { blink, createRig, LIGHT_AT, screenUniforms, SEA_Y } from "./fall-path";
+import { blink, createRig, HOME_FOCUS, LIGHT_AT, screenUniforms, SEA_Y } from "./fall-path";
 import { createAround, floorAt } from "./island-around";
 import { createBirds, type Birds } from "./island-birds";
 import { plantIsland } from "./island-green";
-import { ARRIVE_AT, CLOUD_HOUR, createHours, LINGER_AT } from "./island-hours";
+import { realHour } from "../shared/clock";
+import { bowNow, rainNow, turnWeather } from "../shared/weather";
+import { createRain } from "./island-rain";
+import { ARRIVE_AT, CLOUD_HOUR, createHours } from "./island-hours";
 import { createMooring, HALF_LONG } from "./island-canoe";
-import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_TURN, land, LANTERN_AT } from "./island-land";
+import { buildCanoe, buildIsland, CROWNS, FALLS, FIRE_AT, HOUSE_FRONT, HOUSE_TURN, land, LANTERN_AT } from "./island-land";
 import { createFireflies, createGulls } from "./island-life";
 import { createLure } from "./island-lure";
 import { createFarLights, createFlare, createHorizon, createPane, createSurface, makeLandMap, makeWaves, PANE } from "./island-look";
@@ -35,8 +38,6 @@ import { NOISE_MAP } from "./space-look";
 
 const SIGHT_CM = 4000;
 const DESIGN_WIDTH_CM = 30;
-/** How long the sun takes to go down if you leave it be. */
-const SINK_SECONDS = 180;
 /** Start at any time with ?hour=0 to 24. */
 const ASKED_HOUR = new URLSearchParams(window.location.search).get("hour");
 /** Where the up and down keys stop: dawn, morning, noon, late sun, sunset, dusk, moonlight. */
@@ -58,15 +59,12 @@ const STIR_SPOTS = [[-0.1, -0.72], [-0.42, -0.6], [0.2, -0.55], [0.5, -0.66], [-
 const DOLPHINS_FROM = 62;
 const DOLPHINS_DEEP = -1.0;
 
-/** The hour you last chose, so it is still that time when you come back. */
-let chosen: number | null = ASKED_HOUR === null ? null : Number(ASKED_HOUR) || 0;
+/** It is the time where you are, unless you have moved it on or back by this many hours. That lasts until you go. */
+let shift = ASKED_HOUR === null ? 0 : (Number(ASKED_HOUR) || 0) - realHour();
 
 /** Off the end of the jetty, where the sand drops away. */
 const DIVE_AT = new Vector3(11.5, SEA_Y, -5);
 const DEEP_ENOUGH = -1.2;
-/** Left alone, the evening goes on to this hour while you are under the sea, in about this long. */
-const DEEP_DUSK = 19.5;
-const DUSK_SECONDS = 150;
 
 const breathe = (): Promise<void> => new Promise((resolve) => window.setTimeout(resolve, 0));
 
@@ -105,6 +103,16 @@ export interface IslandWorld extends SceneModule {
   skip(way: number): void;
   /** Back to where you arrived, and the light you arrived in. */
   home(): void;
+  /** You have knocked, and someone is coming to see. */
+  readonly answering: boolean;
+  /** You are close to the window, and looking at it. */
+  readonly facingWindow: boolean;
+  /** Someone comes to the window without being knocked for. */
+  expect(): void;
+  /** The light in the window is out, or back on. */
+  darken(on: boolean): void;
+  /** Up to the lit window from wherever you are, until it fills the glass at 1. At 0 you are back where you were. */
+  nearWindow(way: number): void;
   /** Round the island and up or down, in radians. */
   swing(turn: number, lift: number): void;
   /** How close you have come: 1 is where you arrive. */
@@ -112,6 +120,8 @@ export interface IslandWorld extends SceneModule {
   /** Come so close, towards what is at that point on the screen. */
   comeCloser(zoom: number, at?: { x: number; y: number }): void;
   /** What a hand or the mouse is over. */
+  /** Whether you have touched the sky since you last asked. */
+  wished(): boolean;
   over(x: number, y: number): { thing: Touchable | null; place: Place };
   /** Touches whatever is there, and says what dragging from there will do. */
   press(x: number, y: number): Grip;
@@ -124,7 +134,11 @@ export interface IslandWorld extends SceneModule {
 }
 
 export const createIslandWorld = (): IslandWorld => {
-  const rig = createRig(floorAt);
+  /** How near the lit window you have flown, 0 to 1, and where you set out from. */
+  let near = 0;
+  let setOut: { at: Vector3; turn: number; lift: number; zoom: number; back: () => void } | null = null;
+  // Right up at the glass you are lower than the roof, and closer than you could stand.
+  const rig = createRig((x, z) => floorAt(x, z) - 9 * smooth(0.05, 0.5, near));
   const around = createAround();
   rig.root.visible = false;
   const clock = { value: 0 };
@@ -139,11 +153,11 @@ export const createIslandWorld = (): IslandWorld => {
   const textures: Texture[] = [];
   const planted: InstancedMesh[] = [];
   let ctx: AppContext | null = null;
-  let stayed = 0;
-  let wanted = chosen ?? ARRIVE_AT;
+  let wanted = realHour() + shift;
   let hour = wanted;
   const choose = (to: number): void => {
-    wanted = chosen = to;
+    wanted = to;
+    shift = to - realHour();
     dial.stir();
   };
   const dial = createDayDial(document.body, (to) => {
@@ -178,6 +192,7 @@ export const createIslandWorld = (): IslandWorld => {
     fire: ReturnType<typeof createFire>; lamp: ReturnType<typeof createLantern>; star: ReturnType<typeof createStar>; falls: ReturnType<typeof createFalls>; spray: Spray;
   } | null = null;
   let models: Models | null = null;
+  let rain: ReturnType<typeof createRain> | null = null;
   const pickable: Pickable[] = [];
   const picker = createPicker(rig, () => pane, canoe, pickable);
   const [blaze, lantern, shaking, tall] = [{ value: 0 }, { value: 1 }, { value: new Vector3() }, { value: 1 }];
@@ -186,6 +201,8 @@ export const createIslandWorld = (): IslandWorld => {
   let voice: Voice<ReturnType<typeof createIslandEngine>> | null = null;
   /** Half the width of sea in view at the glass, and how near to you it comes. */
   let view = { half: 15, near: 0 };
+  /** As close as you have to be for the window to fill the glass. */
+  let atWindow = 50;
   /** What a hand has hold of, and where it last was. */
   let held: { thing: "water" | "canoe" | "window" | "sky" | "falls"; at: { x: number; y: number }; x: number; z: number; along: number } | null = null;
   let stirring = 0;
@@ -193,6 +210,8 @@ export const createIslandWorld = (): IslandWorld => {
   let spot = 0;
   const dip = { value: 0 };
   const someone = { value: new Vector3(2, 0, 0) };
+  /** Nobody has a light on in there. */
+  const darkness = { now: 0, to: 0 };
   let dipped = Infinity;
   let visited = Infinity;
   /** From left to right across the view, for the ear. */
@@ -259,8 +278,12 @@ export const createIslandWorld = (): IslandWorld => {
     life?.lamp.toggle();
     voice?.playing?.click(sideOf(LANTERN_AT.x, LANTERN_AT.z));
   };
+  let wished = false;
   const wish = (toward: Vector3): void => {
-    if (!life || hours.star.value < 0.12) return;
+    if (!life) return;
+    wished = true;
+    // There are no stars by day, or in the rain: then it is the weather that turns.
+    if (hours.star.value < 0.12) return turnWeather();
     toward.y = Math.max(toward.y, 0.05);
     life.star.fall(toward.normalize());
     voice?.playing?.shimmer(clamp(toward.dot(forward.clone().cross(new Vector3(0, 1, 0))) * 3, -0.8, 0.8));
@@ -326,6 +349,9 @@ export const createIslandWorld = (): IslandWorld => {
     const back = clamp(dipped / DIP_SECONDS, 0, 1);
     dip.value = back >= 1 ? 0 : smooth(0, 0.08, back) * (1 - smooth(0.42, 1, back)) * (0.82 + 0.18 * Math.sin(dipped * 41));
     glow.value = lerp(glow.value, -0.55, dip.value);
+    darkness.now += (darkness.to - darkness.now) * (1 - Math.exp(-dt / 0.3));
+    dip.value = Math.max(dip.value, darkness.now);
+    glow.value = lerp(glow.value, -0.66, darkness.now);
     // In from the right, a look out past the curtain, and away to the left.
     const t = visited - 0.5;
     const x = t < 1.5 ? lerp(0.95, 0.36, smooth(0, 1.4, t)) : lerp(0.36, -1.05, smooth(3.0, 4.6, t));
@@ -413,6 +439,8 @@ export const createIslandWorld = (): IslandWorld => {
     const air = { ...uniforms, uRatio: ratio, uTall: tall };
     const spray = createSpray(air);
     add(spray.points, rig.world);
+    rain = createRain({ ...air, uEye: { value: rig.eye } }, context.software);
+    add(rain.mesh, rig.world);
     const birds = createBirds(surface);
     await breathe();
     const palms = createPalms(surface, shaking, {
@@ -518,6 +546,8 @@ export const createIslandWorld = (): IslandWorld => {
     looker.value.copy(rig.eye);
   };
 
+  /** How the island is turned when you look from there. */
+  const lookingFrom = (turn: number, lift: number): Quaternion => new Quaternion().setFromEuler(new Euler(lift, 0, 0)).multiply(new Quaternion().setFromEuler(new Euler(0, -turn, 0)));
   let way = 0;
   let shake = { x: 0, y: 0 };
   let sunk = 0;
@@ -616,15 +646,13 @@ export const createIslandWorld = (): IslandWorld => {
       photos.tick(dt, way > 0 && rig.root.visible);
       models?.tick(dt, way > 0 && rig.root.visible);
       glow.value = blink(clock.value);
-      if (way === 1 && chosen === null) {
-        stayed += dt;
-        // Down in the sea the evening goes on, so that you are there when they rise.
-        wanted = beneath ? Math.min(wanted + (dt * (DEEP_DUSK - LINGER_AT)) / DUSK_SECONDS, DEEP_DUSK) : Math.max(wanted, lerp(ARRIVE_AT, LINGER_AT, clamp(stayed / SINK_SECONDS, 0, 1)));
-      }
+      wanted = realHour() + shift;
       hour += (wanted - hour) * (1 - Math.exp(-dt / FOLLOW_TAU));
       // Up by the clouds it is always dusk; the hour turns as you fall.
       const dusk = CLOUD_HOUR + 24 * Math.round((hour - CLOUD_HOUR) / 24);
-      hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)));
+      // The clouds you come down through are painted for clear weather.
+      const raining = rainNow() * smooth(0.60, 0.92, way);
+      hours.set(lerp(dusk, hour, smooth(0.53, 0.80, way)), raining, bowNow() * smooth(0.60, 0.92, way));
       dial.set(wanted);
       dial.show(way === 1 && (rig.root.visible || beneath));
       flare.value = smooth(0.52, 0.60, way) * (1 - smooth(0.72, 0.90, way));
@@ -642,6 +670,7 @@ export const createIslandWorld = (): IslandWorld => {
       }
       if (!rig.root.visible) return;
       forward.set(0, 0, -1).transformDirection(rig.inverse);
+      rain?.update(rig.eye, forward, rig.glass.value, raining);
       const fallsNear = smooth(-108, -48, -FALLS_FOOT.distanceTo(rig.eye));
       if (life) {
         const time = clock.value;
@@ -650,7 +679,7 @@ export const createIslandWorld = (): IslandWorld => {
         life.palms.update(dt, time);
         life.crabs.update(dt, time);
         if (life.dolphins.update(dt) && way === 1) callDolphins();
-        life.fire.update(dt, time, clockHour);
+        life.fire.update(dt, time, clockHour, 1 - 0.5 * raining);
         life.lamp.update(dt);
         life.star.update(dt, way === 1 ? hours.star.value : 0, forward);
         life.falls.update(dt, fallsNear);
@@ -671,6 +700,7 @@ export const createIslandWorld = (): IslandWorld => {
         fireAt: sideOf(FIRE_AT.x, FIRE_AT.z),
         falls: fallsNear,
         fallsAt: sideOf(FALLS.x, FALLS.lip),
+        rain: raining,
       });
       // From up by the clouds the island is further off than anything in space.
       seeAsFarAs(ctx.camera, SIGHT_CM);
@@ -693,6 +723,8 @@ export const createIslandWorld = (): IslandWorld => {
       if (asleep) held = null;
       if (!asleep) return;
       beneath = false;
+      near = 0;
+      setOut = null;
       sunk = muffled = 0;
       around.reset();
       dial.show(false);
@@ -709,19 +741,56 @@ export const createIslandWorld = (): IslandWorld => {
     },
     home() {
       around.home();
-      choose(ARRIVE_AT + 24 * Math.round((wanted - ARRIVE_AT) / 24));
+      // Back to now, the short way round.
+      const now = realHour();
+      choose(now + 24 * Math.round((wanted - now) / 24));
     },
     swing: around.swing,
     get zoom() {
       return around.zoom;
     },
     comeCloser(zoom, at) {
-      around.comeCloser(zoom, at && ctx ? picker.look(at.x, at.y, ctx.camera).at : null);
+      around.comeCloser(zoom, at && ctx ? picker.towards(at.x, at.y, ctx.camera) : null);
+    },
+    get answering() {
+      return visited < VISIT_SECONDS + 3;
+    },
+    get facingWindow() {
+      if (!ctx || around.zoom < 2.5) return false;
+      const { x, y, z } = spotted.copy(LIGHT_AT).applyMatrix4(rig.world.matrixWorld).project(ctx.camera);
+      return Math.abs(x) < 0.55 && Math.abs(y) < 0.6 && z < 1 && forward.dot(HOUSE_FRONT) < -0.3;
+    },
+    expect() {
+      visited = 0;
+    },
+    darken(on) {
+      darkness.to = on ? 1 : 0;
+    },
+    nearWindow(k) {
+      near = clamp(k, 0, 1);
+      if (near === 0) {
+        setOut?.back();
+        setOut = null;
+        return;
+      }
+      if (!setOut) {
+        const { focus, turn, lift, zoom } = around.wanted;
+        setOut = { at: LIGHT_AT.clone().sub(focus).applyQuaternion(lookingFrom(turn, lift)).multiplyScalar(zoom), turn, lift, zoom, back: around.keep() };
+      }
+      // Turn to face it first, then in, keeping it in sight all the way.
+      const facing = HOUSE_TURN + Math.PI * 2 * Math.round((setOut.turn - HOUSE_TURN) / (Math.PI * 2));
+      const turn = lerp(setOut.turn, facing, smooth(0, 0.62, near));
+      const lift = lerp(setOut.lift, 0, smooth(0, 0.62, near));
+      const zoom = Math.exp(lerp(Math.log(setOut.zoom), Math.log(atWindow), smooth(0.04, 1, near)));
+      const off = spotted.set(-HOME_FOCUS.x, -HOME_FOCUS.y, 0).sub(setOut.at).multiplyScalar(smooth(0, 0.6, near)).add(setOut.at).divideScalar(zoom);
+      off.applyQuaternion(lookingFrom(turn, lift).invert());
+      around.visit(LIGHT_AT.clone().sub(off), turn, lift, zoom);
     },
     get moving() {
       const lively = life !== null && (life.birds.busy || life.palms.busy || life.crabs.busy || life.dolphins.busy || life.star.busy || life.falls.busy || life.spray.busy || (models?.busy ?? false));
       return lively || around.moving || (stir?.busy ?? false) || mooring.speed > 0.05 || visited < VISIT_SECONDS;
     },
+    wished: () => wished && !(wished = false),
     over(x, y) {
       if (!ctx) return { thing: null, place: "sky" };
       const { hit, place } = picker.look(x, y, ctx.camera);
@@ -836,6 +905,8 @@ export const createIslandWorld = (): IslandWorld => {
       const screenCm = physicalScreenCm(size);
       const fit = Math.max(screenCm.width, screenCm.height * 0.6) / DESIGN_WIDTH_CM;
       const eye = DEFAULT_HEAD_Z_CM / fit;
+      const [wide, tall_] = [screenCm.width / fit, screenCm.height / fit];
+      atWindow = (1.3 * Math.max(wide / PANE.width, tall_ / PANE.height) * (eye - HOME_FOCUS.z)) / eye;
       view = { half: screenCm.width / 2 / fit, near: eye + (SEA_Y * eye) / (screenCm.height / 2 / fit) };
       stir?.fit(view.half, view.near);
       lure.fit(eye, view.near);

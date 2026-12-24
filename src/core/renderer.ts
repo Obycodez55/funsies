@@ -331,8 +331,10 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   let retryAfter = RETRY_SECONDS;
   /** Far too weak to try again. */
   let crawled = software;
+  /** Getting something ready holds frames up, which says nothing about how fast they are drawn. */
+  let warming = 0;
   const governResolution = (dt: number): void => {
-    if (dt <= 0 || pace < 30) return; // first frame, or nobody there
+    if (dt <= 0 || pace < 30 || warming > 0) return; // first frame, nobody there, or busy with something else
     // One long pause isn't a slow machine, so no single frame counts for much.
     slowTime = dt > 1.4 / pace ? slowTime + Math.min(dt, 0.4) : Math.max(0, slowTime - dt * 2);
     // A busy moment, like the camera starting, shouldn't leave the picture soft for good.
@@ -456,8 +458,13 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
 
   /** Gets something ready that isn't in the scene yet, without holding up what is. */
   const warm: AppContext["warm"] = async (object) => {
-    await prepareMaterials(object, () => true);
-    await rehearse(object, () => true);
+    warming++;
+    try {
+      await prepareMaterials(object, () => true);
+      await rehearse(object, () => true);
+    } finally {
+      warming--;
+    }
   };
 
   return {
