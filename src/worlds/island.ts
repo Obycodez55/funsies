@@ -6,6 +6,7 @@ import { drawn } from "../shared/drawn";
 import { physicalScreenCm, seeAsFarAs } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { IS_TOUCH } from "../shared/device";
+import { takeDizzy } from "../shared/dizzy";
 import { find, hasFound } from "../shared/finds";
 import { clamp, lerp, smooth } from "../shared/math";
 import { defaultGradeProfile, spaceBloomProfile } from "../shared/postfx";
@@ -318,13 +319,16 @@ export const createIslandWorld = (): IslandWorld => {
     models?.rattle();
     voice?.playing?.seeds(sideOf(BOARD_AT.x, BOARD_AT.z), loudAt(BOARD_AT));
   };
+  const closeTo = (at: Vector3): boolean => around.seen.zoom > 2.5 && around.seen.focus.distanceTo(at) < 7 && forward.z < 0;
   /** Small things are gone up to first. True once you are there. */
   const isNear = (at: Vector3): boolean => {
-    if (around.seen.zoom > 2.5 && around.seen.focus.distanceTo(at) < 7 && forward.z < 0) return true;
+    if (closeTo(at)) return true;
     // From a little above, to see into it.
     around.visit(at.clone().setY(at.y - 0.5), 0.1, 0.40, 6);
     return false;
   };
+  /** Too small to mean from the water, where a finger covers the window behind them as well. */
+  const whenNear = (small: Pickable, at: Vector3): Pickable => ({ thing: small.thing, hit: (ray) => (closeTo(at) ? small.hit(ray) : null) });
   /** Things that answer to one touch. Dragging on from them moves you round. */
   const greet = ({ thing, at, which }: Hit): void => {
     if (!life) return;
@@ -341,6 +345,7 @@ export const createIslandWorld = (): IslandWorld => {
     else if (thing === "basket") liftLid();
     else if (thing === "board") rattleSeeds();
     else if (thing === "washing") pullDown(which);
+    else if (thing === "shutters") bother();
   };
   const pullDown = (which: number): void => {
     if (!life || which < 0) return;
@@ -352,6 +357,7 @@ export const createIslandWorld = (): IslandWorld => {
   };
   /** Someone in the house is waiting to grab it. */
   const throughWindow = (): void => {
+    life?.shutters.open();
     life?.shutters.rattle();
     voice?.playing?.click(sideOf(LIGHT_AT.x, LIGHT_AT.z));
   };
@@ -418,8 +424,56 @@ export const createIslandWorld = (): IslandWorld => {
   const knock = (): void => {
     if (dipped < 0.4) return;
     dipped = 0;
+    life?.shutters.open();
     if (visited > VISIT_SECONDS) visited = 0;
     voice?.playing?.knock(sideOf(LIGHT_AT.x, LIGHT_AT.z));
+  };
+  /** Whoever is in there likes their shutters where they are. Once shut, a tap on them is a knock. */
+  const bother = (): void => {
+    if (!life) return;
+    if (life.shutters.closed) return knock();
+    life.shutters.slam();
+    find("shutters");
+  };
+  const shutterHeard = (what: "bang" | "creak" | "peek"): void => {
+    const side = sideOf(LIGHT_AT.x, LIGHT_AT.z);
+    const loud = loudAt(LIGHT_AT);
+    if (what === "bang") {
+      voice?.playing?.thud(side, 0.9 * loud);
+      voice?.playing?.click(side);
+      return;
+    }
+    voice?.playing?.creak(side, 0.6 * loud);
+    // Has it gone?
+    if (what === "peek") visited = 0.9;
+  };
+  /** Everything here went round with the Earth, and hasn't stopped yet. */
+  let reeling = -1;
+  const reel = (dt: number): void => {
+    if (!life || way < 1) return;
+    if (reeling < 0) {
+      if (dt > 0 && takeDizzy()) reeling = 0;
+      return;
+    }
+    const was = reeling;
+    reeling += dt;
+    const now = (at: number): boolean => was < at && reeling >= at;
+    if (now(0.7)) {
+      life.birds.dizzy(17);
+      voice?.playing?.flutter(0, 12, 1);
+      mooring.shove(1.1, 0.9, 1.5);
+    }
+    // It was only standing there.
+    if ((now(1.6) || now(6)) && !life.goat.aboard) pokeGoat(0.7);
+    CROWNS.forEach((crown, i) => {
+      if (!now(0.5 + i * 0.23)) return;
+      life!.palms.rustle(crown.x, crown.z, 1);
+      life!.palms.drop(i);
+      life!.palms.drop(i);
+      voice?.playing?.rustle(sideOf(crown.x, crown.z), 0.7 * loudAt(crown));
+    });
+    if (reeling > 2.5 && life.birds.some((at) => inView(at, 0.85))) find("dizzy");
+    if (reeling > 18) reeling = -1;
   };
   const nudge = (x: number, z: number, along: number): void => {
     mooring.shove(x, z, along);
@@ -446,7 +500,7 @@ export const createIslandWorld = (): IslandWorld => {
     glow.value = lerp(glow.value, -0.55, dip.value);
     darkness.now += (darkness.to - darkness.now) * (1 - Math.exp(-dt / 0.3));
     dip.value = Math.max(dip.value, darkness.now);
-    glow.value = lerp(glow.value, -0.66, darkness.now);
+    glow.value = lerp(glow.value, -0.66, Math.max(darkness.now, life?.shutters.dark ?? 0));
     // In from the right, a look out past the curtain, and away to the left.
     const t = visited - 0.5;
     const x = t < 1.5 ? lerp(0.95, 0.36, smooth(0, 1.4, t)) : lerp(0.36, -1.05, smooth(3.0, 4.6, t));
@@ -566,7 +620,7 @@ export const createIslandWorld = (): IslandWorld => {
     };
     const goat = createRoofGoat(apart, rig.world, canoe);
     goat.attach(solid);
-    const shutters = createShutters(apart);
+    const shutters = createShutters(apart, shutterHeard);
     const washing = createWashing(apart(new Matrix4()), spray, {
       caught() {
         if (visited > VISIT_SECONDS) visited = 0;
@@ -600,7 +654,7 @@ export const createIslandWorld = (): IslandWorld => {
       planted.push(herd);
     }
     for (const mesh of [fire.flames, star.mesh, ...falls.meshes]) add(mesh, rig.world);
-    pickable.push(goat, wearer, birds, palms, crabs, fire, lamp, falls, models.basket, models.board, washing);
+    pickable.push(goat, wearer, birds, palms, crabs, fire, lamp, falls, whenNear(models.basket, BASKET_AT), whenNear(models.board, BOARD_AT), washing, shutters);
     life = { goat, wearer, shutters, washing, birds, palms, crabs, dolphins, fire, lamp, star, falls, spray };
     await breathe();
 
@@ -825,6 +879,7 @@ export const createIslandWorld = (): IslandWorld => {
         }
         if (life.wearer.plain && !hasFound("coconut-crab") && inView(onSand.copy(life.wearer.at).setY(SEA_Y + 0.5))) find("coconut-crab");
         life.shutters.update(dt);
+        reel(dt);
         life.washing.update(dt, raining, way === 1);
         watchGoat(dt);
         life.star.update(dt, way === 1 ? hours.star.value : 0, forward);
@@ -923,6 +978,7 @@ export const createIslandWorld = (): IslandWorld => {
         setOut = null;
         return;
       }
+      life?.shutters.open();
       if (!setOut) {
         const { focus, turn, lift, zoom } = around.wanted;
         setOut = { at: LIGHT_AT.clone().sub(focus).applyQuaternion(lookingFrom(turn, lift)).multiplyScalar(zoom), turn, lift, zoom, back: around.keep() };
@@ -1058,6 +1114,7 @@ export const createIslandWorld = (): IslandWorld => {
       else if (thing === "fire") lightFire();
       else if (thing === "lantern") switchLantern();
       else if (thing === "washing") pullDown(life.washing.next());
+      else if (thing === "shutters") bother();
       else if (thing === "basket") {
         if (isNear(BASKET_AT)) liftLid();
       } else if (thing === "board") {

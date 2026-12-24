@@ -115,6 +115,7 @@ export const createPointerControl = (surface: HTMLElement) => {
       g: { type: "touch", thing: "board" },
       h: { type: "touch", thing: "washing" },
       m: { type: "touch", thing: "danfo" },
+      u: { type: "touch", thing: "shutters" },
       "1": { type: "touch", thing: "head" },
       "2": { type: "touch", thing: "tummy" },
       "3": { type: "touch", thing: "nose" },

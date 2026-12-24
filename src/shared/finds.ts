@@ -1,7 +1,7 @@
 import { recall, remember } from "./memory";
 
 /** The secrets, and everything that remembers them. Never listed anywhere but on Ajoke's wall, as drawings. */
-export const SECRETS = ["danfo", "moon-goat", "island-goat", "thief", "coconut-crab", "room-goat", "washing", "sea-danfo", "sandal", "nepa"] as const;
+export const SECRETS = ["danfo", "moon-goat", "island-goat", "thief", "coconut-crab", "room-goat", "washing", "sea-danfo", "sandal", "nepa", "peekaboo", "dizzy", "shutters"] as const;
 export type Secret = (typeof SECRETS)[number];
 
 const KEPT_AS = "finds";

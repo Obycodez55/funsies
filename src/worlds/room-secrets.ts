@@ -117,12 +117,44 @@ const SHEETS: ReadonlyArray<{ of: Secret; bitten?: boolean; hint: Stroke[]; done
       ]),
     ],
   },
+  {
+    of: "peekaboo",
+    // Two hands, and nobody.
+    hint: [-0.42, 0.42].flatMap((x): Stroke[] => [[BROWN, ringOf(x, -0.1, 0.26, 1.1)], ...[-0.2, 0, 0.2].map((d): Stroke => [BROWN, [[x + d * 0.8, 0.16], [x + d * 1.3, 0.62]]])]),
+    done: [
+      [BROWN, ringOf(0, 0, 0.72, 1.05)], [BLUE, [[-0.72, 0.42], [-0.62, 0.95], [0.62, 0.95], [0.72, 0.42], [-0.72, 0.42]]],
+      [BLACK, ringOf(-0.27, 0.1, 0.12)], [BLACK, ringOf(0.27, 0.1, 0.12)], [RED, ringOf(0, -0.38, 0.2, 0.8)],
+      ...[-1, 1].flatMap((s): Stroke[] => [[BROWN, ringOf(s * 1.12, 0.1, 0.17, 1.1)], ...[-0.13, 0, 0.13].map((d): Stroke => [BROWN, [[s * 1.12 + d, 0.28], [s * 1.12 + d * 1.6, 0.58]]])]),
+      [ORANGE, [[-0.9, 1.15], [-1.05, 1.38]]], [ORANGE, [[0, 1.15], [0, 1.42]]], [ORANGE, [[0.9, 1.15], [1.05, 1.38]]],
+    ],
+  },
+  {
+    of: "dizzy",
+    hint: [[BLUE, ringOf(0, -0.45, 0.42)], [GREY, [[-0.75, -0.35], [-0.5, 0.2], [0, 0.4], [0.5, 0.2], [0.75, -0.35]]], [GREY, [[0.5, -0.2], [0.75, -0.35], [0.88, -0.08]]]],
+    done: [
+      [YELLOW, ringOf(-0.1, -0.35, 0.55, 0.8)], [YELLOW, ringOf(0.45, 0.2, 0.34)], [BLACK, [[0.76, 0.24], [1.1, 0.12], [0.76, 0.06]]],
+      [BLACK, [[0.36, 0.3], [0.52, 0.14]]], [BLACK, [[0.52, 0.3], [0.36, 0.14]]], [BROWN, [[-0.6, -0.3], [-1.05, -0.05]]],
+      [BLACK, [[-0.2, -0.78], [-0.3, -1.15]]], [BLACK, [[0.05, -0.78], [0.2, -1.12]]],
+      [GREY, ringOf(0.45, 0.82, 0.55, 0.3)], ...star(0.0, 1.0), ...star(0.95, 1.0), ...star(0.45, 0.7),
+      [BLUE, ringOf(-0.95, 0.95, 0.24)], [GREY, ringOf(-0.95, 0.95, 0.4, 0.4)],
+    ],
+  },
+  {
+    of: "shutters",
+    hint: [[BLUE, [[-0.75, -0.8], [-0.75, 0.75], [-0.08, 0.75], [-0.08, -0.8], [-0.75, -0.8]]], [YELLOW, [[0.1, 0.6], [0.1, -0.65]]]],
+    done: [
+      [BLUE, [[-0.95, -0.85], [-0.95, 0.75], [-0.1, 0.75], [-0.1, -0.85], [-0.95, -0.85]]], [BLUE, [[0.35, 0.72], [1.0, 0.95], [1.0, -1.05], [0.35, -0.82], [0.35, 0.72]]],
+      ...[-0.4, 0, 0.4].map((y): Stroke => [BLUE, [[-0.85, y], [-0.2, y]]]),
+      [YELLOW, [[-0.02, 0.72], [0.27, 0.72]]], [YELLOW, [[-0.02, -0.82], [0.27, -0.82]]], [BLACK, ringOf(0.12, 0.1, 0.13)], [BLACK, [[0.0, 0.42], [0.24, 0.32]]],
+      [RED, [[-1.2, 1.05], [-1.38, 1.3]]], [RED, [[-0.5, 1.05], [-0.5, 1.38]]], [RED, [[0.2, 1.05], [0.35, 1.32]]],
+    ],
+  },
   { of: "room-goat", bitten: true, hint: [], done: [...goaty(0.2, -0.4, 0.85), [BLACK, [[-0.55, 0.02], [-0.78, -0.02], [-0.8, -0.32], [-0.56, -0.3], [-0.55, 0.02]]]] },
 ];
 
 const [WIDE, TALL] = [3.0, 3.3];
 /** How big they hang, and how many to a row. */
-const [SCALE, ACROSS] = [0.93, 5];
+const [SCALE, ACROSS] = [0.78, 5];
 /** Hangs from its top edge. */
 const sheetShape = (bitten: boolean): BufferGeometry => {
   const shape = new Shape();
@@ -150,7 +182,7 @@ export const createSecretsWall = (things: ShaderMaterial, say: (what: "paper", s
   const sheets = SHEETS.map(({ of, bitten = false, hint, done }, i) => {
     const mesh = new Mesh<BufferGeometry, ShaderMaterial>(undefined, things);
     const slant = 0.06 * Math.sin(i * 2.1 + 2);
-    mesh.position.set(20.2 + (i % ACROSS) * 2.82 + 0.08 * Math.sin(i * 4), 9.4 - Math.floor(i / ACROSS) * 3.45 + 0.14 * Math.sin(i * 2.7), ROOM.back + 0.12);
+    mesh.position.set(20.0 + (i % ACROSS) * 2.6 + 0.08 * Math.sin(i * 4), 9.5 - Math.floor(i / ACROSS) * 2.8 + 0.10 * Math.sin(i * 2.7), ROOM.back + 0.12);
     mesh.scale.setScalar(SCALE);
     mesh.rotation.z = slant;
     mesh.frustumCulled = false;

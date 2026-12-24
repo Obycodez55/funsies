@@ -11,7 +11,7 @@ export type Side = "R" | "L";
 export type Act =
   | "idle" | "hello" | "nose" | "tummy" | "offer" | "five" | "tickle" | "sulk" | "listen" | "speak"
   | "drum" | "read" | "sleep" | "reach" | "kick" | "header" | "eat" | "bird" | "octopus" | "wow" | "shrug" | "wake" | "gaze" | "kufi" | "pray" | "recite" | "walk" | "clap" | "draw" | "call" | "abed" | "stir"
-  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "dribble" | "cheer";
+  | "whale" | "saturn" | "proud" | "beg" | "peekaboo" | "press" | "show" | "dance" | "boop" | "leap" | "freeze" | "mime" | "wince" | "giggle" | "look" | "dribble" | "cheer" | "cover" | "boo";
 
 /** Sounds he wants made: what, and how strongly. */
 export type Say = (what: RoomSound, strong: number, high?: number) => void;
@@ -1136,6 +1136,43 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       }
       return t > 7.6;
     },
+    // If you can't see me, I can't see you. For as long as you are gone, with a look now and then to check.
+    cover: (p, t) => {
+      toward = "you";
+      const shut = smooth(0, 0.35, t);
+      const sly = t > 2 ? between((t - 2) % 3.4, 0, 1.3, 0.18) : 0;
+      for (const s of ["R", "L"] as const) {
+        const low = s === side ? 2.0 * sly : 0;
+        place(s, [lerp(4.0, 1.75, shut) + 0.35 * low, lerp(8.0, 9.85, shut) - low, lerp(3.0, 4.3, shut)], [lerp(0.4, -0.12, shut), 1, 0.05], [0, 0, lerp(1, -1, shut)], 0.12, [1, -0.7, 0.1], lerp(1, 0.1, shut));
+      }
+      p.lean = 0.12;
+      p.smile = 0.95;
+      p.crouch = 0.35 * shut;
+      p.headZ = (side === "R" ? -0.12 : 0.12) * sly + 0.05 * Math.sin(t * 2.2);
+      p.browR = p.browL = 0.8 * sly;
+      p.shrug = 0.12 * Math.sin(t * 26) * between(t, 0.5, 1.5);
+      if (t > 1 && sly > 0.5 && Math.floor((t - 2) / 3.4) >= beat) {
+        beat = Math.floor((t - 2) / 3.4) + 1;
+        say("giggle", 0.35);
+      }
+      return t > strength;
+    },
+    /** There you are. */
+    boo: (p, t) => {
+      toward = "you";
+      const go = between(t, 0, 1.7, 0.12);
+      for (const s of ["R", "L"] as const) place(s, [lerp(2.6, 4.7, go), lerp(3.4, 8.8 + 0.25 * Math.sin(t * 17), go), lerp(3, 3.8, go)], [0.3, 1, 0.25], [0, 0, 1], 0, [1, -0.6, -0.1], 1);
+      p.lean = 0.30 * between(t, 0, 0.9, 0.12) - 0.10 * between(t, 0.8, 2.3);
+      p.up = 0.4 * pulse(t, 0.02, 0.18, 0.45);
+      p.mouth = Math.max(0.95 * between(t, 0, 0.8, 0.08), 0.6 * between(t, 0.8, 2.3));
+      p.browR = p.browL = go;
+      p.smile = 1.1;
+      p.shrug = 0.3 * Math.sin(t * 34) * between(t, 0.9, 2.3);
+      happy = between(t, 0.85, 2.3);
+      cue("boo", 0.03, () => say("boop", 1));
+      cue("laugh", 0.8, () => say("laugh", 0.9));
+      return t > 2.5;
+    },
     press: (p, t) => {
       // Right up against the glass, looking out at you.
       toward = "you";
@@ -1761,7 +1798,7 @@ export const createAde = async (light: Uniforms, software: boolean, breathe: () 
       const easy = act === "idle" || act === "look" || act === "walk";
       for (const arm of armNow) {
         const { want, s } = arm;
-        const quick = act === "bird" || act === "drum" ? 6 : act === "cheer" || act === "five" || act === "leap" || act === "boop" ? 7 : act === "dance" || act === "beg" || act === "peekaboo" ? 5 : act === "pray" ? 2.2 : act === "walk" ? 4.2 : easy ? 1.9 + 0.35 * s * leftish : 3.1;
+        const quick = act === "bird" || act === "drum" ? 6 : act === "cheer" || act === "boo" || act === "five" || act === "leap" || act === "boop" ? 7 : act === "dance" || act === "beg" || act === "peekaboo" || act === "cover" ? 5 : act === "pray" ? 2.2 : act === "walk" ? 4.2 : easy ? 1.9 + 0.35 * s * leftish : 3.1;
         const loose = act === "pray" || act === "recite" ? 0.95 : easy ? 0.6 : 0.7;
         // Left behind for a moment when he turns, and never held quite still.
         if (stand > 0.5 && !quiet()) arm.at[0]!.v -= turned * dt * 9;

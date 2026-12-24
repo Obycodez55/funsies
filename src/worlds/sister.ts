@@ -377,6 +377,11 @@ export const createSister = (child: Ade, feet: Feet, brother: Ade, mat: Mat, say
     return { at: a.lerp(spare, 0.45), how: r.identity() };
   };
   const spare = new Vector3();
+  /** The hiding is over. She never left her place for it. */
+  const found = (): void => {
+    game = null;
+    restless = 0;
+  };
   const play = (what: Whim): boolean => {
     if (game || !him || where !== "here") return false;
     turn++;
@@ -560,6 +565,22 @@ export const createSister = (child: Ade, feet: Feet, brother: Ade, mat: Mat, say
       if (where !== "here" || feet.busy || game) return;
       child.start(on ? "cheer" : "wow");
       if (!on) say("gasp", 0.8);
+    },
+    /** You have hidden. So has she, for `seconds` at most. */
+    cover(seconds: number): boolean {
+      if (where !== "here" || feet.busy || game || ["sleep", "sulk", "speak"].includes(child.act)) return false;
+      turn++;
+      game = "peekaboo";
+      child.start("cover", "L", seconds);
+      after(seconds + 0.1, found);
+      return true;
+    },
+    /** A moment after he does, and louder. */
+    boo(): void {
+      if (game !== "peekaboo" || child.act !== "cover") return;
+      turn++;
+      after(0.22, () => child.start("boo"));
+      after(2.8, found);
     },
     /** You are cheering as well. */
     cheer(): void {

@@ -27,7 +27,7 @@ export interface Ray {
   toward: Vector3;
 }
 /** Fingers are wider than a mouse, and a hand in the air wobbles. As a share of the distance. */
-const SLACK = IS_TOUCH ? 0.0095 : 0.0058;
+export const SLACK = IS_TOUCH ? 0.0095 : 0.0058;
 /** How far along the ray it passes a ball, or Infinity for a miss. */
 export const passes = ({ from, toward }: Ray, x: number, y: number, z: number, radius: number, slack = SLACK): number => {
   const [dx, dy, dz] = [x - from.x, y - from.y, z - from.z];
@@ -148,7 +148,7 @@ export const createPicker = (rig: Rig, pane: () => Object3D | null, canoe: Objec
     towards(x: number, y: number, camera: PerspectiveCamera): Vector3 | null {
       const { hit, at } = look(x, y, camera);
       const found = hit as Hit | null;
-      if (found && (found.thing === "window" || found.thing === "goat" || found.thing === "crab" || found.thing === "canoe" || found.thing === "washing")) return found.at;
+      if (found && (found.thing === "window" || found.thing === "goat" || found.thing === "crab" || found.thing === "canoe" || found.thing === "washing" || found.thing === "shutters")) return found.at;
       line.origin.copy(rig.eye);
       line.direction.copy(toward);
       const met = line.applyMatrix4(unplace).intersectBox(house, new Vector3())?.applyMatrix4(HOUSE_PLACE) ?? null;

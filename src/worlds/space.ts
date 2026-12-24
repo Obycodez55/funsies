@@ -31,6 +31,7 @@ import { createSpaceSound, type SoundPlaces } from "../core/space-sound";
 import { physicalScreenCm } from "../core/camera";
 import { DEFAULT_HEAD_Z_CM } from "../shared/constants";
 import { clamp, smooth } from "../shared/math";
+import { spun } from "../shared/dizzy";
 import { find } from "../shared/finds";
 import { spaceBloomProfile } from "../shared/postfx";
 import type { AppContext, Command, HandPose, SceneModule, Skill } from "../shared/types";
@@ -832,6 +833,7 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
   let approaching = false;
   let strain = 0;
   const push = createPush(PUSH_NEEDED);
+  const earthWas = new Quaternion();
   let calls: Voice<ReturnType<typeof createCalls>> | null = null;
   const fidgets = createFidgets([
     () => {
@@ -925,6 +927,8 @@ export const createSpaceWorld = (goIn: () => boolean): SpaceWorld => {
           calls?.playing?.bleat(0.3, 0.55);
         }
         if (scene && way === 0) {
+          spun(scene.earth.quaternion.angleTo(earthWas), dt);
+          earthWas.copy(scene.earth.quaternion);
           const { past, swallowed, burped } = scene.move(dt, ctx.camera, hands ?? [], events);
           if (burped) {
             calls?.playing?.burp(0, 0.9);

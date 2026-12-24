@@ -11,7 +11,7 @@ import { type Ade, createAde, type Part } from "./ade";
 import { createFace, paintAdire } from "./ade-look";
 import { createFidgets } from "./fidgets";
 import { createGestures } from "./gestures";
-import { createLife, type Life } from "./ade-life";
+import { createLife, HIDES_SECONDS, type Life } from "./ade-life";
 import { ROOM_GUIDE } from "./guides";
 import { createHandCursors } from "./hand-cursors";
 import { realHour } from "../shared/clock";
@@ -619,6 +619,11 @@ export const createRoom = (): RoomWorld => {
     } else if (what === "nepa") {
       playing()?.say("pop", 0.6);
       if (visit?.outage && power.on) trip();
+    } else if (what === "peekaboo") playing()?.say("giggle", 0.5);
+    else if (what === "dizzy") playing()?.say("flutter", 0.7);
+    else if (what === "shutters") {
+      playing()?.say("clack", 0.7);
+      playing()?.say("creak", 0.5);
     }
     else heard?.bleat(what === "room-goat" ? -0.7 : 0.6, 0.3);
   };
@@ -698,6 +703,37 @@ export const createRoom = (): RoomWorld => {
         else if (thing === "cap") ade.poke("cap", lampAt);
       }
     }
+  };
+
+  /** Hiding from them: out of the camera's sight, with your hand over a face, or off in another tab. */
+  const hiding = { gone: 0, on: false, spent: false, left: 0, owed: 0, next: 0 };
+  const hideAndSeek = (dt: number, state: FrameState): void => {
+    if (!life || !sister) return;
+    const palm = grip !== null && ["head", "cap", "nose"].includes(grip.what) && grip.moved < 0.05 && grip.since > 0.75;
+    // Someone at the mouse hasn't gone anywhere.
+    hiding.gone = state.trackerStatus === "no-face" && !state.pointer ? hiding.gone + dt : 0;
+    hiding.owed = Math.max(hiding.owed - dt, 0);
+    const away = palm || hiding.gone > 0.9 || hiding.owed > 0;
+    if (!away) hiding.spent = false;
+    if (!hiding.on) {
+      if (!away || hiding.spent || life.still || behind > 0 || time < hiding.next) return;
+      const his = life.hide(palm);
+      const hers = sister.cover(HIDES_SECONDS);
+      hiding.on = hiding.spent = his || hers;
+      hiding.left = HIDES_SECONDS;
+      // Neither of them could just now. Not worth asking every frame.
+      if (!hiding.on) hiding.next = time + 0.5;
+      return;
+    }
+    hiding.left -= dt;
+    if (away && hiding.left > 0) return;
+    hiding.on = false;
+    // A camera that keeps losing you shouldn't set them off all day.
+    hiding.next = time + (hiding.left > 0 ? 1.5 : 25);
+    if (hiding.left <= 0) return;
+    life.boo();
+    sister.boo();
+    found("peekaboo");
   };
 
   let lastAt: Vector3 | null = null;
@@ -821,12 +857,17 @@ export const createRoom = (): RoomWorld => {
   };
 
   /** Nobody listens to a page that isn't in front. */
+  let goneAt = 0;
   const onHide = (): void => {
     if (asleep) return;
     if (document.hidden) {
+      goneAt = Date.now();
       life?.hush();
       leaveOff();
-    } else arrive();
+    } else {
+      arrive();
+      if (Date.now() - goneAt > 4000) hiding.owed = 1.6;
+    }
   };
 
   return {
@@ -908,6 +949,7 @@ export const createRoom = (): RoomWorld => {
       lantern.localToWorld(lampAt.set(0, FLAME, 0));
 
       handle(step, state, skills);
+      hideAndSeek(step, state);
       fidgets.update(step, !state.active && behind <= 0 && !life.still && !life.listening && !(sister?.abed ?? false));
       tend(step);
       setLight();

@@ -30,6 +30,10 @@ const PATIENCE_SECONDS = 25;
 const BORED_SECONDS = 9;
 /** Something you asked for that takes longer than this ends the conversation. */
 const DEED_SECONDS = 45;
+/** He gives up hiding after this long, if you don't come back. */
+export const HIDES_SECONDS = 11;
+/** Nothing he would mind leaving. */
+const FREE: readonly Act[] = ["idle", "hello", "look", "gaze", "clap", "shrug", "kufi", "giggle", "wow", "cheer"];
 /** What he is doing while he has each of these. */
 const USES: Record<Thing, readonly Act[]> = { drum: ["drum", "listen", "speak"], ball: ["kick", "header"], orange: ["eat"], book: ["read"] };
 /** A bell pattern out of twelve, and how high the drum answers on each. */
@@ -571,7 +575,7 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
 
   sister.join({
     ...home, things,
-    free: () => !feet.busy && !ade.quiet && rite === null && !talk && held === null && ["idle", "hello", "look", "gaze", "clap", "shrug", "kufi", "giggle", "wow", "cheer"].includes(ade.act),
+    free: () => !feet.busy && !ade.quiet && rite === null && !talk && held === null && FREE.includes(ade.act),
     lit: () => lamp > 0.4 && !animal,
     cast: () => show("hers"),
     eaten: () => {
@@ -613,6 +617,18 @@ export const createLife = (ade: Ade, things: Things, puppet: { place: Vector4; m
         if (ade.act === "idle") ade.start("shrug");
       }
       return true;
+    },
+    /** You have hidden, so he does too. `sure` when it was your hand over his face, and not only a camera that lost you. */
+    hide(sure: boolean): boolean {
+      if (occupied() || talk || (sure ? ["sulk", "sleep", "wake"].includes(ade.act) : held !== null || !FREE.includes(ade.act))) return false;
+      putDown();
+      alone = 0;
+      ade.start("cover", Math.random() < 0.5 ? "R" : "L", HIDES_SECONDS);
+      return true;
+    },
+    /** And there you are. */
+    boo(): void {
+      if (ade.act === "cover") ade.start("boo");
     },
     /** You cheered too, or poked someone who was cheering. True if that made it louder. */
     join,

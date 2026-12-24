@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, Color, Matrix4, Vector3, type InstancedMesh, type Material } from "three";
-import { clamp } from "../shared/math";
+import { clamp, smooth } from "../shared/math";
 import { SEA_Y } from "./fall-path";
 import { CROWNS, createSolid, HOUSE_AT, HOUSE_TURN, JETTY, KIND, land } from "./island-land";
 import { addBall, addRod, createHerd, createRandom, face, NOWHERE } from "./island-shapes";
@@ -162,6 +162,11 @@ export interface Birds extends Pickable {
   /** The nearest sitting bird to what is in front of you. */
   nearest(to: Vector3): Vector3 | null;
   where(which: number): Vector3;
+  /** The whole world went round, for this many seconds. */
+  dizzy(seconds: number): void;
+  readonly giddy: boolean;
+  /** Whether any of them passes. */
+  some(test: (at: Vector3) => boolean): boolean;
   update(dt: number, time: number, dark: number, eye: Vector3): void;
 }
 
@@ -203,6 +208,8 @@ export const createBirds = (surface: Material): Birds => {
   const [to, middle] = [new Vector3(), new Vector3()];
   let ambient = 6;
   let up = 0;
+  let giddy = 0;
+  const dazed = new Vector3();
 
   const flockOf = (i: number): number => (i < WEAVERS ? 0 : 1);
   const leave = (bird: Bird, i: number, from: Vector3, seconds: number): void => {
@@ -226,7 +233,20 @@ export const createBirds = (surface: Material): Birds => {
     thing: "birds",
     herds: [weavers, weaverWings, standing, flying, egretWings],
     get busy() {
-      return up > 0;
+      return up > 0 || giddy > 0;
+    },
+    get giddy() {
+      return giddy > 0;
+    },
+    some: (test) => birds.some(({ at }) => test(at)),
+    dizzy(seconds) {
+      giddy = seconds;
+      // The small ones think the air will be steadier. It isn't.
+      for (const [i, bird] of birds.entries()) {
+        if (i >= WEAVERS) continue;
+        if (bird.sitting) bird.wait = 0.8 * random();
+        else bird.aloft = seconds;
+      }
     },
     hit(ray: Ray) {
       let best: { far: number; which: number } | null = null;
@@ -259,6 +279,8 @@ export const createBirds = (surface: Material): Birds => {
     },
     update(dt, time, dark, eye) {
       up = 0;
+      giddy = Math.max(giddy - dt, 0);
+      const woozy = smooth(0, 2.5, giddy);
       ambient -= dt;
       if (ambient < 0 && dt > 0) {
         // Every so often one or two change places of their own accord. Less so at night.
@@ -274,7 +296,7 @@ export const createBirds = (surface: Material): Birds => {
         const flock = flockOf(i);
         if (bird.wait >= 0) {
           bird.wait -= dt;
-          if (bird.wait < 0) leave(bird, i, at.clone().sub(to.set(random() - 0.5, 0, random() - 0.5)), 4 + 5 * random());
+          if (bird.wait < 0) leave(bird, i, at.clone().sub(to.set(random() - 0.5, 0, random() - 0.5)), Math.max(giddy - 1, 0) + 4 + 5 * random());
         }
         let nod = 0;
         if (bird.sitting) {
@@ -286,7 +308,13 @@ export const createBirds = (surface: Material): Birds => {
           bird.turn += (bird.wanted - bird.turn) * (1 - Math.exp(-dt / (flock ? 0.5 : 0.06)));
           // Pecking, or looking for fish.
           nod = Math.max(Math.sin(time * (flock ? 0.5 : 1.3) + bird.own * 40) - (flock ? 0.86 : 0.75), 0) * (flock ? 3.4 : 3.2) * (1 - 0.8 * dark);
-          face(body, at, Math.sin(bird.turn), -nod, Math.cos(bird.turn), kind.size);
+          if (woozy > 0) {
+            // Round and round on the spot, and not quite on the spot either.
+            bird.wanted = bird.turn += dt * (bird.own > 0.5 ? 1 : -1) * (3 + 3 * bird.own) * woozy;
+            const sway = time * (2.2 + bird.own) + bird.own * 20;
+            dazed.set(Math.cos(sway), 0, Math.sin(sway)).multiplyScalar(0.3 * kind.size * woozy).add(at);
+            face(body, dazed, Math.sin(bird.turn), -nod, Math.cos(bird.turn), kind.size, 0.42 * Math.sin(time * 4.5 + bird.own * 30) * woozy);
+          } else face(body, at, Math.sin(bird.turn), -nod, Math.cos(bird.turn), kind.size);
         } else {
           up++;
           bird.aloft -= dt;
@@ -300,6 +328,12 @@ export const createBirds = (surface: Material): Birds => {
             middle.copy(perch).lerp(eye, 0.12);
             to.set(middle.x + Math.cos(bird.round) * wide, 0, middle.z + Math.sin(bird.round) * wide * 0.7);
             to.y = SEA_Y + Math.max(land(to.x, to.z), 0) + kind.height + 2.5 * bird.own + Math.sin(time * 0.9 + bird.own * 20);
+            if (woozy > 0 && !flock) {
+              // Round and round the house, like stars round a bumped head.
+              const turn = time * 2.1 + (i / WEAVERS) * Math.PI * 2;
+              dazed.set(HOUSE_AT.x + Math.cos(turn) * 4.4, HOUSE_AT.y + 6.4 + 0.5 * Math.sin(turn * 2 + time) + 0.3 * Math.sin(time * 5 + i), HOUSE_AT.z + Math.sin(turn) * 4.4);
+              to.lerp(dazed, woozy);
+            }
           }
           to.sub(at);
           const far = to.length();
@@ -321,7 +355,7 @@ export const createBirds = (surface: Material): Birds => {
           }
           const level = Math.max(Math.hypot(going.x, going.z), 0.8);
           const tip = landing && far < 3 ? 0.5 * (1 - far / 3) : 0;
-          face(body, at, going.x + (Math.hypot(going.x, going.z) < 0.01 ? 0.01 : 0), clamp(going.y, -level, level) * 0.7 + tip * level, going.z, kind.size, bird.bank);
+          face(body, at, going.x + (Math.hypot(going.x, going.z) < 0.01 ? 0.01 : 0), clamp(going.y, -level, level) * 0.7 + tip * level, going.z, kind.size * (flock ? 1 : 1 + 0.5 * woozy), bird.bank);
         }
         const [herd, wings, own] = flock ? [flying, egretWings, i - WEAVERS] : [weavers, weaverWings, i];
         if (flock) standing.setMatrixAt(own, bird.sitting ? body : NOWHERE);

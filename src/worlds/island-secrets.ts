@@ -5,7 +5,7 @@ import { SEA_Y } from "./fall-path";
 import { createGoat, forIsland } from "./goat";
 import { buildShutter, HOUSE_AT, HOUSE_PLACE, HOUSE_SIZE, HOUSE_TURN, land } from "./island-land";
 import { face, NOWHERE } from "./island-shapes";
-import { passes, type Pickable } from "./island-touch";
+import { passes, SLACK, type Pickable, type Ray } from "./island-touch";
 import type { createCrabs, createPalms } from "./island-things";
 
 /** What the island doesn't tell you about. */
@@ -218,34 +218,104 @@ export const createCoconutCrab = (palms: ReturnType<typeof createPalms>, crabs: 
   };
 };
 
-/** The pair on the lit window. They hang loose. */
-export const createShutters = (surface: Surface) => {
+/** The pair on the lit window. They hang loose, and whoever is in there can pull them to. */
+export const createShutters = (surface: Surface, heard: (what: "bang" | "creak" | "peek") => void) => {
   const { window: opening, depth } = HOUSE_SIZE;
   const [turned, moved] = [new Matrix4(), new Matrix4()];
   const pair = [-1, 1].map((s) => {
     const place = new Matrix4();
     const mesh = new Mesh(buildShutter(s), surface(place));
     mesh.matrixAutoUpdate = false;
-    return { s, place, mesh };
+    // How far shut it is, and was when it began to open.
+    return { s, place, mesh, shut: 0, from: 0 };
   });
+  const HANGS = 0.42;
   const put = (swing: number): void => {
-    for (const { s, place, mesh } of pair) {
-      place.copy(HOUSE_PLACE).multiply(moved.makeTranslation(opening.x + s * (opening.width / 2 + 0.05), opening.y, depth / 2 + 0.03)).multiply(turned.makeRotationY(s * (-0.42 - swing * (s > 0 ? 1 : 0.25))));
+    for (const { s, place, mesh, shut } of pair) {
+      const angle = HANGS + shut * (Math.PI - HANGS) + swing * (s > 0 ? 1 : 0.25);
+      place.copy(HOUSE_PLACE).multiply(moved.makeTranslation(opening.x + s * (opening.width / 2 + 0.05), opening.y, depth / 2 + 0.03 + 0.07 * shut)).multiply(turned.makeRotationY(-s * angle));
       mesh.matrix.copy(place);
     }
   };
   put(0);
   let since = Infinity;
+  /** Seconds since they were pulled to. After a while there is a look out, and then all is forgiven. */
+  let pulled = Infinity;
+  const [LOOKS, OPENS, OPEN] = [3, 5.2, 6];
+  const passed = (was: number, at: number): boolean => was < at && pulled >= at;
+  const [from, toward, unplace] = [new Vector3(), new Vector3(), new Matrix4()];
+  const front = HOUSE_PLACE.clone().invert();
+
   return {
+    thing: "shutters" as const,
     meshes: pair.map(({ mesh }) => mesh),
     turn: HOUSE_TURN,
     get busy(): boolean {
-      return since < 1.4;
+      return since < 1.4 || pulled < OPEN;
+    },
+    /** How much of the light they keep in, 0 to 1. */
+    get dark(): number {
+      return (pair[0]!.shut + pair[1]!.shut) / 2;
+    },
+    get closed(): boolean {
+      return pulled < OPENS;
     },
     rattle(): void {
-      since = 0;
+      if (pulled > OPEN) since = 0;
+    },
+    /** Bang, bang. */
+    slam(): void {
+      since = Infinity;
+      pulled = 0;
+    },
+    /** There is someone to be let in, or something to be let out. */
+    open(): void {
+      if (pulled >= OPENS) return;
+      pulled = OPENS;
+      for (const one of pair) one.from = one.shut;
+      heard("creak");
+    },
+    hit(ray: Ray) {
+      // Not from behind the house.
+      if (from.copy(ray.from).applyMatrix4(front).z < depth / 2) return null;
+      let best: { far: number; which: number } | null = null;
+      pair.forEach(({ s, place, shut }, which) => {
+        unplace.copy(place).invert();
+        from.copy(ray.from).applyMatrix4(unplace);
+        toward.copy(ray.toward).transformDirection(unplace);
+        const far = -from.z / toward.z;
+        if (!(far > 0)) return;
+        const slack = far * SLACK;
+        const out = (from.x + toward.x * far) * s;
+        // A finger that lands between them meant the window.
+        const near = shut > 0.5 ? -slack : Math.min(slack, 0.26);
+        if (out > near && out < 0.52 + slack && Math.abs(from.y + toward.y * far) < opening.height / 2 + slack && far < (best?.far ?? Infinity)) best = { far, which };
+      });
+      return best;
     },
     update(dt: number): void {
+      if (pulled < OPEN) {
+        const was = pulled;
+        pulled += dt;
+        if (was < OPENS && pulled >= OPENS) {
+          for (const one of pair) one.from = one.shut;
+          heard("creak");
+        }
+        pair.forEach((one, i) => {
+          if (pulled >= OPENS) {
+            one.shut = one.from * (1 - smooth(0, 0.75, pulled - OPENS));
+            return;
+          }
+          // The right one first, and each jumps back a little from the wall.
+          const t = (pulled - (i ? 0 : 0.13)) / 0.12;
+          one.shut = t < 0 ? 0 : t < 1 ? t * t : 1 - 0.07 * Math.abs(Math.sin((t - 1) * 1.6)) * Math.exp(-(t - 1) * 0.9);
+          if (i) one.shut -= 0.46 * smooth(LOOKS, LOOKS + 0.7, pulled);
+        });
+        if (passed(was, 0.12) || passed(was, 0.25)) heard("bang");
+        if (passed(was, LOOKS)) heard("peek");
+        put(0);
+        return;
+      }
       if (since > 1.6) return;
       since += dt;
       put(since > 1.5 ? 0 : 0.30 * Math.abs(Math.sin(since * 11)) * Math.exp(-since / 0.42));

@@ -21,6 +21,7 @@ import { createControls } from "./ui/controls";
 import { createHints } from "./ui/hints";
 import { createEntrance } from "./ui/entrance";
 import { createOverlay } from "./ui/overlay";
+import { createTabTitle } from "./ui/tab-title";
 import type { FrameState, HandPose, HeadPose, SceneModule, Skill } from "./shared/types";
 
 const appRoot = document.querySelector<HTMLDivElement>("#app");
@@ -259,6 +260,7 @@ const setPace = (dt: number, state: FrameState): void => {
 
 let fps = 0;
 let arriving = withEntrance;
+const tabTitle = createTabTitle(() => (arriving || world.quiet ? null : world.guide?.name ?? null));
 runtime.setFrameHandler((dt) => {
   const frameState = readInput();
 
@@ -349,6 +351,7 @@ window.addEventListener("beforeunload", () => {
   pointer?.dispose();
   controls?.destroy();
   hints?.destroy();
+  tabTitle.destroy();
   handTracker.dispose();
   tracker.dispose();
   window.removeEventListener("keydown", handleKeySwitch);
