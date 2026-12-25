@@ -284,7 +284,9 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
         // It comes into sight from below the glass, wherever the water was.
         const shown = (line + by) / half / 2 + 0.5;
         const showing = plunge.update(dt, way, passage.speed, Math.min(shown, 1.6) - (1 - smooth(0.0, 0.10, way)) * 1.2);
-        if (showing !== lit) ctx.setLens(showing ? plunge.material : null);
+        if (showing && !lit) ctx.setLens(plunge.material);
+        // The last drops may dry with the curtain already across.
+        else if (lit && !showing) ctx.clearLens(plunge.material);
         lit = showing;
         if (lit) sea.lend(plunge.uniforms);
       }
@@ -317,7 +319,7 @@ export const createDive = (ctx: AppContext, island: Island, pointers: ReturnType
     },
     dispose(): void {
       gone = true;
-      ctx.setLens(null);
+      ctx.clearLens(plunge.material);
       ctx.renderer.domElement.style.cursor = "";
       plunge.dispose();
       passage.dispose();

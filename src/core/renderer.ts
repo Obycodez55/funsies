@@ -172,7 +172,10 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   const setLens: AppContext["setLens"] = (material, part) => {
     lens = material;
     lensPart = part ?? null;
-    if (material) return;
+  };
+  const clearLens: AppContext["clearLens"] = (material) => {
+    if (lens !== material) return;
+    lens = lensPart = null;
     lensTarget?.dispose();
     lensTarget = null;
   };
@@ -434,7 +437,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
   };
 
   return {
-    ctx: { scene, camera, renderer, software, setBloom, setGrade, setLens, warm, build: (...things) => build(things) },
+    ctx: { scene, camera, renderer, software, setBloom, setGrade, setLens, clearLens, warm, build: (...things) => build(things) },
     software,
     async prepare(world) {
       prepared = false;
@@ -485,7 +488,7 @@ export const createRendererRuntime = (container: HTMLElement): RendererRuntime =
       window.removeEventListener("resize", handleResize);
       document.removeEventListener("visibilitychange", handleVisibility);
       sceneTarget.dispose();
-      setLens(null);
+      if (lens) clearLens(lens);
       lensQuad.dispose();
       bloom.dispose();
       finish.dispose();

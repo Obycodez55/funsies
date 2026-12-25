@@ -548,14 +548,14 @@ export const createJourney = (fromFirstPage = false, start: Where = "space"): Sc
     const done = eyepiece!.update(waking ? 0 : dt, ctx.camera, space.size, waking ? NOTHING : { ...state, commands: asked }, meant);
     if (done === "through") {
       space.approach(0, 1);
-      ctx.setLens(null);
+      ctx.clearLens(eyepiece!.material);
       eyeing = null;
       comeOut();
       return true;
     }
     if (done === "left") {
       space.approach(0, 1);
-      ctx.setLens(null);
+      ctx.clearLens(eyepiece!.material);
       space.sleep(true);
       passage.cover(1);
       wayIn?.away(false);

@@ -107,10 +107,12 @@ export interface AppContext {
   /** null restores the default (space) grade. */
   setGrade(profile: GradeProfile | null): void;
   /**
-   * Lays something over the finished scene, before the glow: it gets the picture as `tScene`. null takes it off.
+   * Lays something over the finished scene, before the glow: it gets the picture as `tScene`.
    * If it only shows some of the scene, `part` says which, from 0 to 1 (left, bottom, width, height), and the rest is never drawn.
    */
-  setLens(material: ShaderMaterial | null, part?: Vector4): void;
+  setLens(material: ShaderMaterial, part?: Vector4): void;
+  /** Takes it off again, unless something else has been laid over the scene since. */
+  clearLens(material: ShaderMaterial): void;
   /**
    * Get something ready to draw ahead of time, so it doesn't hold up the frame it first
    * shows in. A graphics card gets ready afresh for each kind of target, so if it will be

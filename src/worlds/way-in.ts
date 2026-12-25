@@ -248,7 +248,8 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
         island.nearWindow(way / DRAWN_AT);
         island.sink(0, smooth(0.22, DRAWN_AT, way));
         const showing = curtain.update(dt, way, speed);
-        if (showing !== lit) ctx.setLens(showing ? curtain.material : null);
+        if (showing && !lit) ctx.setLens(curtain.material);
+        else if (lit && !showing) ctx.clearLens(curtain.material);
         lit = showing;
         if (lit) {
           hours.set(island.hour, rainNow(), 0, harmattan());
@@ -291,7 +292,7 @@ export const createWayIn = (ctx: AppContext, island: Island) => {
     },
     dispose(): void {
       gone = true;
-      ctx.setLens(null);
+      ctx.clearLens(curtain.material);
       curtain.dispose();
       passage.dispose();
       // Still being made: it lets itself go when it is done.
