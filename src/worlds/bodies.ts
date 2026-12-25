@@ -1,7 +1,8 @@
 import { BufferAttribute, BufferGeometry, type TypedArray } from "three";
 import { type AdeParts, buildAde, buildSister, createBones, type SisterParts } from "./ade-body";
 import { DETAIL, type Detail } from "./detail";
-import { fetchShelf } from "./kept-shapes";
+import { fetchKept } from "./kept-files";
+import { openShelf } from "./kept-shapes";
 
 export interface Bodies {
   ade: AdeParts;
@@ -40,7 +41,7 @@ const elsewhere = (detail: Detail): Promise<Bodies> => new Promise((resolve, rej
       sister: { gown: unpack(sister.gown), veil: unpack(sister.veil), sleeves: sister.sleeves.map(unpack) },
     });
   };
-  worker.postMessage({ detail });
+  void fetchKept(detail).then((file) => worker.postMessage({ detail, file }, file ? [file] : []));
 });
 
 /** Both children, put together in the background where the browser allows it. */
@@ -49,7 +50,8 @@ export const shapeBodies = async (detail: Detail, breathe: () => Promise<void>):
     return await elsewhere(detail);
   } catch (error) {
     console.warn("[room] shaping them here instead:", error);
-    const shelf = await fetchShelf(detail);
+    const file = await fetchKept(detail);
+    const shelf = file && openShelf(file);
     return { ade: await buildAde(createBones(), DETAIL[detail], breathe, shelf), sister: await buildSister(createBones(), DETAIL[detail] * 1.1, breathe, shelf) };
   }
 };

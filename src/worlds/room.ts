@@ -4,7 +4,6 @@ import { createRoomVoice } from "../core/room-sound";
 import type { Voice } from "../core/audio";
 import { type Calls, createCalls } from "../core/calls";
 import { createBreather } from "../shared/breathe";
-import { IS_TOUCH } from "../shared/device";
 import { find as found, hasFound, type Secret } from "../shared/finds";
 import { jupiter, moveJupiter } from "../shared/jupiter";
 import { clamp, lerp, smooth } from "../shared/math";
@@ -31,6 +30,7 @@ import { createMat, createPrayerSteps, createStool } from "./room-prayer";
 import { createQuran } from "./room-quran";
 import { createRoomGoat, createSecretsWall, type RoomGoat, type SecretsWall } from "./room-secrets";
 import { drawIn, spots } from "./room-spots";
+import { detailFor } from "./kept-files";
 import { awayFrom, chooseVisit, leaveOff as remember, SOON_SECONDS, type Visit } from "./room-visits";
 import { createCurtain, createSister, type Sister } from "./sister";
 import { createTelescope, type Telescope } from "./room-telescope";
@@ -324,7 +324,7 @@ export const createRoom = (): RoomWorld => {
     const face = createFace();
     light = createRoomLight(context.software, face);
     light.ready(context);
-    const bodies = await shapeBodies(context.software ? "plain" : IS_TOUCH ? "touch" : "fine", breathe);
+    const bodies = await shapeBodies(detailFor(context.software), breathe);
     // One piece of cloth, for whatever is cut from it.
     const adire = paintAdire();
     await breathe();

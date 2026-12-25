@@ -1,4 +1,5 @@
 import { ImageBitmapLoader, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, type WebGLRenderer } from "three";
+import { afterTheFirst } from "../core/deliveries";
 import { LIGHT_SET } from "../shared/device";
 import { fileAt } from "../shared/files";
 import { clamp } from "../shared/math";
@@ -86,6 +87,8 @@ export const createPhotos = (): Photos => {
       // Exactly the numbers in the file: these are measurements as much as pictures.
       loader.setOptions({ colorSpaceConversion: "none", premultiplyAlpha: "none" });
       try {
+        await afterTheFirst();
+        if (gone) return;
         await Promise.all(textures.map(async ({ texture, file }) => {
           texture.image = await loader.loadAsync(file);
         }));

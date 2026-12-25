@@ -1,6 +1,7 @@
 import { Mesh, PlaneGeometry, type Vector3 } from "three";
 import { createWindEngine } from "../core/wind-sound";
 import type { Voice } from "../core/audio";
+import { comesFirst } from "../core/deliveries";
 import { clamp, smooth } from "../shared/math";
 import type { Where } from "../shared/places";
 import type { AppContext, FrameState, SceneModule, Skill } from "../shared/types";
@@ -13,6 +14,7 @@ import type { Dive } from "./dive";
 import { CLEAR_SECONDS, createEyepiece } from "./eyepiece";
 import { ISLAND_GUIDE, SEA_GUIDE, SPACE_GUIDE } from "./guides";
 import type { createIslandWorld, Grip } from "./island";
+import { detailFor, fetchKeptEarly } from "./kept-files";
 import { createPassage } from "./passage";
 import { createPush } from "./push";
 import { spaceBloomProfile } from "../shared/postfx";
@@ -389,9 +391,12 @@ export const createJourney = (fromFirstPage = false, start: Where = "space"): Sc
 
   /** What a link needs before you can arrive: the island, then whatever is past it. */
   const prepareStart = async (): Promise<void> => {
+    if (start === "room" && ctx) {
+      // You can't come in without the children. Then the telescope is right there, with all of space to fetch before it shows anything.
+      const children = comesFirst(fetchKeptEarly(detailFor(ctx.software)));
+      void comesFirst(children.then(fetchSpaceEarly));
+    }
     await prepare();
-    // The telescope is right there as you come in, with all of space to fetch before it shows anything.
-    if (start === "room") fetchSpaceEarly();
     if (start === "sea") await dive?.prepare();
     else if (start === "room") await wayIn?.prepare();
     startReady = ready;

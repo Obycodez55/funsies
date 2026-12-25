@@ -65,6 +65,8 @@ const PICTURED: Record<Where, string> = {
   sea: "Glowing jellyfish and striped fish under the sea",
   room: "Ade waving hello in his room, by the light of a lantern",
 };
+/** The code past space that someone who comes by that link is sure to need, so it can be asked for along with the rest. */
+const NEEDED: Record<Where, string[]> = { space: [], island: ["beyond"], sea: ["beyond"], room: ["beyond", "room"] };
 const cardFor = (place: Where): string => {
   const picture = `${SITE}/cards${place === "space" ? "/space" : pathTo(place)}.jpg`;
   const title = TITLES[place];
@@ -90,8 +92,14 @@ const pagePerPlace = (): Plugin => ({
     if (page?.type !== "asset") throw new Error("There is no page to give the links.");
     const html = String(page.source);
     if (!CARD_SLOT.test(html)) throw new Error("index.html has nowhere to put the title.");
+    const codeFor = (place: Where): string => NEEDED[place].map((name) => {
+      const chunk = Object.values(bundle).find((file) => file.type === "chunk" && file.name === name);
+      if (!chunk) throw new Error(`There is no code called ${name} for ${pathTo(place)} to fetch.`);
+      return `    <link rel="modulepreload" crossorigin href="/${chunk.fileName}">\n`;
+    }).join("");
     for (const place of ["island", "sea", "room"] as const) {
-      this.emitFile({ type: "asset", fileName: `${pathTo(place).slice(1)}.html`, source: html.replace(CARD_SLOT, cardFor(place)) });
+      const source = html.replace(CARD_SLOT, cardFor(place)).replace(/(?=[ \t]*<\/head>)/, codeFor(place));
+      this.emitFile({ type: "asset", fileName: `${pathTo(place).slice(1)}.html`, source });
     }
     page.source = html.replace(CARD_SLOT, cardFor("space"));
   },

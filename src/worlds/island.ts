@@ -12,6 +12,7 @@ import { find, hasFound } from "../shared/finds";
 import { clamp, lerp, smooth } from "../shared/math";
 import { defaultGradeProfile, spaceBloomProfile } from "../shared/postfx";
 import { createCalls, type Calls } from "../core/calls";
+import { afterTheFirst } from "../core/deliveries";
 import { createRecordings } from "../core/island-recordings";
 import { createIslandEngine } from "../core/island-sound";
 import type { Voice } from "../core/audio";
@@ -835,10 +836,12 @@ export const createIslandWorld = (): IslandWorld => {
       ctx = context;
       await build(context);
       // With no graphics card they would cost more than they add.
-      if (ctx && !context.software) void photos.load(context.renderer).then(() => ctx && models?.load(ctx, practise));
+      const pictures = ctx && !context.software ? photos.load(context.renderer) : afterTheFirst();
+      if (!context.software) void pictures.then(() => ctx && models?.load(ctx, practise));
       if (!ctx) return;
       const recordings = createRecordings();
-      recordings.load();
+      // You see that the sand is only drawn before you hear that the sea is only made up.
+      recordings.load(pictures);
       voice = context.audio.add((out) => createIslandEngine(out, recordings));
       calls = context.audio.add(createCalls);
       voice.rest(true);

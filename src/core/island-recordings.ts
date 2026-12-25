@@ -13,8 +13,8 @@ const SECONDS: Record<Name, number> = IS_TOUCH ? { waves: 30, falls: 12, birds: 
 const LEAD = 0.12;
 
 export interface Recordings {
-  /** Fetches the files. They stay packed up until there is something to play them on. */
-  load(): void;
+  /** Fetches the files, `after` whatever matters more. They stay packed up until there is something to play them on. */
+  load(after: Promise<unknown>): void;
   /** Waits for them, then unpacks them for this way out to the speakers. Null if they never came: the generated sounds do instead. */
   open(context: BaseAudioContext): Promise<Loops | null>;
 }
@@ -26,12 +26,12 @@ export interface Loops {
 export const createRecordings = (): Recordings => {
   let coming: Promise<ArrayBuffer[]> | null = null;
   return {
-    load() {
-      coming = Promise.all(NAMES.map(async (name) => {
+    load(after) {
+      coming = after.then(() => Promise.all(NAMES.map(async (name) => {
         const reply = await fetch(fileAt(`/sounds/island/${IS_TOUCH ? "light/" : ""}${name}.mp3`));
         if (!reply.ok) throw new Error(reply.statusText);
         return reply.arrayBuffer();
-      }));
+      })));
       // The generated sea and birds carry on.
       coming.catch(() => undefined);
     },

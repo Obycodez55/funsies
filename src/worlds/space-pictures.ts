@@ -11,8 +11,8 @@ const bring = async (name: string, priority: RequestPriority = "auto"): Promise<
   return answer.blob();
 };
 
-/** Have the pictures on their way before there is anything to put them on, behind whatever else is being fetched. */
-export const fetchSpaceEarly = (): void => {
+/** Have the pictures on their way before there is anything to put them on. Done once they are all here, or have failed. */
+export const fetchSpaceEarly = async (): Promise<void> => {
   for (const name of SEEN_FIRST) {
     if (early.has(name)) continue;
     const coming = bring(name, "low");
@@ -20,6 +20,7 @@ export const fetchSpaceEarly = (): void => {
     coming.catch(() => {});
     early.set(name, coming);
   }
+  await Promise.allSettled(early.values());
 };
 
 /** Unpacked in the background. */

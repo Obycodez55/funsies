@@ -2,7 +2,7 @@ import type { BufferGeometry, TypedArray } from "three";
 import { buildAde, buildSister, createBones } from "./ade-body";
 import type { Packed, PackedBodies } from "./bodies";
 import { DETAIL, type Detail } from "./detail";
-import { fetchShelf } from "./kept-shapes";
+import { openShelf } from "./kept-shapes";
 
 /** Puts both children together away from the page, so nothing you are looking at stops for it. */
 const buffers = new Set<ArrayBuffer>();
@@ -16,9 +16,9 @@ const pack = (geometry: BufferGeometry): Packed => ({
 });
 const straightOn = async (): Promise<void> => undefined;
 
-self.onmessage = async ({ data }: MessageEvent<{ detail: Detail }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ detail: Detail; file: ArrayBuffer | undefined }>) => {
   const coarse = DETAIL[data.detail];
-  const shelf = await fetchShelf(data.detail);
+  const shelf = data.file && openShelf(data.file);
   const { skin, shirt, ...ade } = await buildAde(createBones(), coarse, straightOn, shelf);
   const { sleeves, gown, veil } = await buildSister(createBones(), coarse * 1.1, straightOn, shelf);
   const packed: PackedBodies = {

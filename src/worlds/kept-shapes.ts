@@ -1,5 +1,4 @@
 import { clamp } from "../shared/math";
-import type { Detail } from "./detail";
 import { gridOf, openness, stitch, type Point3, type Sculpted, type Shape } from "./sculpt";
 
 /**
@@ -96,23 +95,6 @@ export const pack = (made: Sculpted, shape: Shape, around: Shape, reach: number,
   [...grid, count, runs.length].forEach((word, i) => head.setUint32(i * 4, word, true));
   head.setFloat32(20, farOff(shape, position, cell), true);
   return new Uint8Array([...new Uint8Array(head.buffer), ...runs, ...planes.flatMap((plane) => [...plane])]);
-};
-
-const FILES: Record<Detail, URL> = {
-  fine: new URL("../kept/children-fine.bin", import.meta.url),
-  touch: new URL("../kept/children-touch.bin", import.meta.url),
-  plain: new URL("../kept/children-plain.bin", import.meta.url),
-};
-/** Without its file, everything is shaped on the spot. */
-export const fetchShelf = async (detail: Detail): Promise<Shelf | undefined> => {
-  try {
-    const response = await fetch(FILES[detail]);
-    if (!response.ok) throw new Error(`the server said ${response.status}`);
-    return openShelf(await response.arrayBuffer());
-  } catch (error) {
-    console.warn("[room] no kept shapes, so shaping them here:", error);
-    return undefined;
-  }
 };
 
 /** A whole file, read in the order it was written. */
