@@ -109,8 +109,8 @@ const pagePerPlace = (): Plugin => ({
 const markFiles = async (): Promise<string> => {
   const hash = createHash("sha256");
   const entries = (await readdir("public", { recursive: true, withFileTypes: true })) as { name: string; parentPath: string; isFile(): boolean }[];
-  // Link pictures aren't: a new one shouldn't make everybody fetch every other file again.
-  const paths = entries.filter((entry) => entry.isFile()).map((entry) => `${entry.parentPath}/${entry.name}`).filter((path) => !path.startsWith("public/cards/")).sort();
+  // Link pictures and icons aren't: a new one shouldn't make everybody fetch every other file again.
+  const paths = entries.filter((entry) => entry.isFile()).map((entry) => `${entry.parentPath}/${entry.name}`).filter((path) => !/^public\/(cards\/|favicon|apple-touch-icon)/.test(path)).sort();
   for (const path of paths) hash.update(path).update(await readFile(path));
   return hash.digest("hex").slice(0, 10);
 };
